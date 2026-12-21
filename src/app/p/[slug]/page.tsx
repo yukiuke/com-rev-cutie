@@ -1,0 +1,149 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { atLeast } from "@/lib/auth/tiers";
+import { getProjectDetail, listProjectOptions } from "@/lib/queries";
+import { relativeTime } from "@/lib/format";
+import { slugSchema } from "@/lib/validation/schemas";
+import { getViewer } from "@/lib/viewer";
+import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
+import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "@/components/bento/Pills";
+import { TestimonialWall } from "@/components/bento/TestimonialWall";
+import { CheckIcon } from "@/components/icons";
+import { LinkForkParent } from "@/components/project/LinkForkParent";
+import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
+import { ReleasePanel } from "@/components/project/ReleasePanel";
+import { ReviewForm, SecurityReportForm } from "@/components/project/ReviewForms";
+
+export const dynamic = "force-dynamic";
+
+type Params = { params: Promise<{ slug: string }> };
+
+async function load(slugParam: string) {
+  const slug = slugSchema.safeParse(slugParam);
+  if (!slug.success) return null;
+  return getProjectDetail(slug.data);
+}
+
+export async function generateMetadata({ params }: Params): Promise<Metadata> {
+  const detail = await load((await params).slug);
+  if (!detail) return { title: "Project not found" };
+  return { title: detail.project.name, description: detail.project.summary };
+}
+
+function SourceSignal({ on, label }: { on: boolean; label: string }) {
+  return (
+    <span className={`pill ${on ? "bg-safe text-ink" : "bg-card/10 text-card/60 line-through"}`}>
+      {on && <CheckIcon size={11} />} {label}
+    </span>
+  );
+}
+
+export default async function ProjectPage({ params }: Params) {
+  const detail = await load((await params).slug);
+  if (!detail) notFound();
+  const { project, releases, reviews, lineage } = detail;
+
+  const viewer = await getViewer();
+  const canLinkFork = viewer ? atLeast(viewer.tier, "tier_2_developer") : false;
+  const forkOptions = canLinkFork ? await listProjectOptions() : [];
+  const releaseOptions = releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }));
+
+  return (
+    <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 py-6 sm:px-6 lg:grid-cols-6">
+      <section className="tile-dark flex flex-col gap-4 p-6 sm:p-8 lg:col-span-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <TypePill type={project.type} dark />
+          <SentimentPill badge={project.sentiment} />
+          <SecurityShield sti={project.sti} size="lg" />
+          {project.aiAssisted && <AiTag />}
+        </div>
+        <div>
+          <h1 className="text-3xl font-black tracking-tight sm:text-4xl">{project.name}</h1>
+          <p className="mt-1 text-card/70">
+            {project.gameTitle} · {project.gamePlatform}
+            {project.gameReleaseYear ? ` · ${project.gameReleaseYear}` : ""}
+          </p>
+        </div>
+        <p className="max-w-2xl text-card/80">{project.summary}</p>
+        <div className="flex flex-wrap gap-1.5">
+          <SourceSignal on={project.isOpenSource} label="Open source" />
+          <SourceSignal on={project.hasCiBuilds} label="CI builds" />
+          <SourceSignal on={project.isAssetFree} label="Asset-free" />
+        </div>
+        <dl className="mt-auto grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
+          <div>
+            <dt className="text-card/50">Signal</dt>
+            <dd className="font-mono text-2xl font-bold text-safe">{Math.round(project.signal)}</dd>
+          </div>
+          <div>
+            <dt className="text-card/50">Weighted reviews</dt>
+            <dd className="font-mono text-2xl font-bold">{project.totalReviews}</dd>
+          </div>
+          <div>
+            <dt className="text-card/50">Last commit</dt>
+            <dd className="font-semibold">{relativeTime(project.lastCommitAt)}</dd>
+          </div>
+          <div>
+            <dt className="text-card/50">Maintainer</dt>
+            <dd className="truncate font-semibold">
+              {project.maintainerUsername ? `@${project.maintainerUsername}` : "Unclaimed"}
+            </dd>
+          </div>
+        </dl>
+        {project.repoUrl && (
+          <a
+            href={project.repoUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="w-fit text-sm font-semibold text-cta underline-offset-2 hover:underline"
+          >
+            {new URL(project.repoUrl).host}
+            {new URL(project.repoUrl).pathname}
+          </a>
+        )}
+      </section>
+
+      <ReleasePanel releases={releases} repoUrl={project.repoUrl} hasCiBuilds={project.hasCiBuilds} />
+
+      <section className="tile flex flex-col gap-2 p-5 lg:col-span-2">
+        <h2 className="mb-1 text-sm font-bold tracking-wide text-ink/70 uppercase">Weighted scores</h2>
+        <MetricBar label="Perf" value={project.performance} />
+        <MetricBar label="Orig" value={project.originality} />
+        <MetricBar label="Comp" value={project.completeness} />
+        <MetricBar label="Setup" value={project.setupEase} />
+        <p className="mt-1 text-[11px] text-ink/50">
+          Bayesian-smoothed toward 3.2, weighted by reviewer tier, account age, and release recency.
+        </p>
+      </section>
+
+      <OsBreakdownBar breakdown={project.osBreakdown} />
+
+      <section className="tile p-5 lg:col-span-2">
+        {lineage.length > 1 ? (
+          <ForkLineageTree nodes={lineage} currentId={project.id} />
+        ) : (
+          <>
+            <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">Fork lineage</h2>
+            <p className="mt-2 text-sm text-ink/60">No known upstream or downstream forks.</p>
+          </>
+        )}
+        <LinkForkParent
+          slug={project.slug}
+          projectId={project.id}
+          hasParent={project.parentProjectId !== null}
+          isMaintainer={viewer?.id === project.maintainerUserId}
+          options={forkOptions}
+        />
+      </section>
+
+      <div className="lg:col-span-6">
+        <TestimonialWall reviews={reviews} releases={releases} />
+      </div>
+
+      <div className="flex flex-col gap-4 lg:col-span-6">
+        <ReviewForm slug={project.slug} releases={releaseOptions} />
+        <SecurityReportForm slug={project.slug} releases={releaseOptions} />
+      </div>
+    </main>
+  );
+}
