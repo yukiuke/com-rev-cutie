@@ -1,0 +1,23 @@
+# Project: Video Game Decomp, Recomp, Port, Mod & Plugin Rating Platform
+
+## Architectural & Security Invariants
+1. STRICT TYPESCRIPT & ZOD: `strict: true` everywhere. Validate 100% of external inputs (API bodies, URL params, webhook/API payloads) via Zod schemas in `src/lib/validation/schemas.ts`.
+2. ZERO RCE / ZERO XSS: Never use `eval()`, `new Function()`, `child_process`, or `dangerouslySetInnerHTML`. Never host user-uploaded binaries—only index verified repository URLs and SHA-256 hashes.
+3. SSRF & URL ALLOWLISTING:
+   - `repo_url` MUST match HTTPS hosts in `['github.com', 'gitlab.com', 'codeberg.org']`.
+   - `evidence_url` on security reports MUST match HTTPS hosts in `['www.virustotal.com', 'virustotal.com', 'www.hybrid-analysis.com', 'any.run']`.
+4. SELF-REVIEW & BRIGADING PREVENTION: Block or zero-weight (`W_user = 0`) any review or security flag submitted by a project's `maintainer_user_id`. Enforce one review per `(release_id, user_id)`.
+5. ASYNC AGGREGATION: Never compute Bayesian averages inside GET requests. Read from `project_score_summaries` and enqueue a BullMQ `recalculate-project` job on every review, release, or security flag mutation.
+
+## UI/UX & Color Palette Rules
+1. PALETTE TOKENS:
+   - Canvas Base: `#E7E3F7` | Elevated Light Card: `#F3F0FC`
+   - Dark Anchor Tile & Primary Ink: `#0E0920`
+   - Primary CTA / Interactive Ring: `#A899E2`
+   - Verified / Safe Signal: `#C7F5F2` (ONLY render as text/icon inside `#0E0920` dark cards, or as a pill background with `#0E0920` ink. NEVER place `#C7F5F2` text on `#E7E3F7` or `#F3F0FC` backgrounds).
+   - Caution / Fork Lineage / AI-Assisted Tag: `#C394C7`
+2. ZERO-UI PROGRESSIVE DISCLOSURE: Keep resting Bento cards minimal (Title, Type Pill, Game, Sentiment Badge, Security Shield). Reveal 4-axis metric bars and OS chips on hover/focus (`group-hover` / `focus-within`).
+
+## Host Dev Isolation
+- All Node/npm tooling runs inside the `com-rev-cutie` Toolbx container (`toolbox run -c com-rev-cutie ...`), never on the host.
+- Postgres/Redis run via `podman compose up -d` on the host.

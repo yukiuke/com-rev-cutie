@@ -1,0 +1,40 @@
+import { z } from "zod";
+
+const optional = z
+  .string()
+  .optional()
+  .transform((v) => (v && v.length > 0 ? v : undefined));
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DATABASE_URL: z.url(),
+  REDIS_URL: z.url(),
+  AUTH_SECRET: optional,
+  AUTH_URL: optional,
+  AUTH_GITHUB_ID: optional,
+  AUTH_GITHUB_SECRET: optional,
+  AUTH_GITLAB_ID: optional,
+  AUTH_GITLAB_SECRET: optional,
+  AUTH_DISCORD_ID: optional,
+  AUTH_DISCORD_SECRET: optional,
+  EMAIL_SERVER: optional,
+  EMAIL_FROM: optional,
+  GITHUB_API_TOKEN: optional,
+  GITLAB_API_TOKEN: optional,
+  VIRUSTOTAL_API_KEY: optional,
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+let cached: Env | undefined;
+
+export function env(): Env {
+  if (!cached) {
+    const parsed = envSchema.safeParse(process.env);
+    if (!parsed.success) {
+      throw new Error(`Invalid environment: ${z.prettifyError(parsed.error)}`);
+    }
+    cached = parsed.data;
+  }
+  return cached;
+}
