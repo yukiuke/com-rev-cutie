@@ -1,4 +1,7 @@
 import type { Metadata, Viewport } from "next";
+import { auth } from "@/auth";
+import { SiteHeader } from "@/components/SiteHeader";
+import { UserContextProvider, type ViewerSession } from "@/components/providers/UserContextProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -14,10 +17,26 @@ export const viewport: Viewport = {
   themeColor: "#E7E3F7",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+async function getViewer(): Promise<ViewerSession | null> {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) return null;
+    return { id: session.user.id, username: session.user.username, tier: session.user.tier };
+  } catch {
+    return null;
+  }
+}
+
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const viewer = await getViewer();
   return (
     <html lang="en">
-      <body className="min-h-dvh font-sans antialiased">{children}</body>
+      <body className="min-h-dvh font-sans antialiased">
+        <UserContextProvider session={viewer}>
+          <SiteHeader session={viewer} />
+          {children}
+        </UserContextProvider>
+      </body>
     </html>
   );
 }

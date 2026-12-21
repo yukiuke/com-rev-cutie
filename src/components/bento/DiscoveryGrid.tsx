@@ -1,0 +1,107 @@
+"use client";
+
+import { useEffect, useId, useState } from "react";
+import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
+import type { ProjectCard } from "@/lib/queries";
+import { CommandSearchBar, EMPTY_SEARCH, isEmptySearch, type SearchState } from "./CommandSearchBar";
+import { ProjectBentoCard } from "./ProjectBentoCard";
+
+function toParams(s: SearchState): string {
+  const p = new URLSearchParams();
+  if (s.q.trim()) p.set("q", s.q.trim());
+  if (s.types.length) p.set("type", s.types.join(","));
+  if (s.os.length) p.set("os", s.os.join(","));
+  if (s.hideLowOriginality) p.set("hideLowOriginality", "1");
+  return p.toString();
+}
+
+export function useProjectSearch(initial: ProjectCard[]) {
+  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+  const [results, setResults] = useState<ProjectCard[]>(initial);
+  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+
+  useEffect(() => {
+    if (isEmptySearch(search)) {
+      setResults(initial);
+      setStatus("idle");
+      return;
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(async () => {
+      setStatus("loading");
+      try {
+        const res = await fetch(`/api/projects?${toParams(search)}`, { signal: ctrl.signal });
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { results: ProjectCard[] };
+        setResults(body.results);
+        setStatus("idle");
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") setStatus("error");
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [search, initial]);
+
+  return { search, setSearch, results, status };
+}
+
+export function DiscoveryGrid({
+  initial,
+  header,
+  aside,
+}: {
+  initial: ProjectCard[];
+  header: React.ReactNode;
+  aside?: React.ReactNode;
+}) {
+  const resultsId = useId();
+  const { search, setSearch, results, status } = useProjectSearch(initial);
+  const filtering = !isEmptySearch(search);
+
+  return (
+    <LazyMotion features={domAnimation} strict>
+      <section className="tile-dark relative overflow-hidden px-5 py-10 sm:px-10 sm:py-14 lg:col-span-4">
+        {header}
+        <div className="relative z-10 mt-8">
+          <CommandSearchBar value={search} onChange={setSearch} resultsId={resultsId} />
+        </div>
+      </section>
+
+      {aside}
+
+      <section id={resultsId} aria-live="polite" aria-busy={status === "loading"} className="lg:col-span-6">
+        <div className="mb-3 flex items-baseline justify-between px-1">
+          <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">
+            {filtering ? `${results.length} matching projects` : "Top signal this week"}
+          </h2>
+          {status === "loading" && <span className="text-xs text-ink/50">Searching…</span>}
+          {status === "error" && <span className="text-xs text-ink">Search failed. Try again.</span>}
+        </div>
+        <m.ul layout className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <AnimatePresence mode="popLayout" initial={false}>
+            {results.map((p) => (
+              <m.li
+                key={p.id}
+                layout
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ duration: 0.18 }}
+              >
+                <ProjectBentoCard project={p} />
+              </m.li>
+            ))}
+          </AnimatePresence>
+        </m.ul>
+        {results.length === 0 && status === "idle" && (
+          <p className="tile p-6 text-center text-sm text-ink/60">
+            No projects match. Try fewer facets or a different spelling.
+          </p>
+        )}
+      </section>
+    </LazyMotion>
+  );
+}
