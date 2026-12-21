@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import {
+  discordSnowflakeDate,
+  maxTier,
+  parseOAuthProfile,
+  sanitizeUsername,
+  tierForSignals,
+} from "@/lib/auth/tiering";
+import { actorOwnsRepo } from "@/lib/services/mutations";
+
+describe("tier assignment", () => {
+  it("maps providers to tiers", () => {
+    expect(tierForSignals({ provider: "github", publicRepoCount: 3 }, false)).toBe("tier_2_developer");
+    expect(tierForSignals({ provider: "gitlab", publicRepoCount: 1 }, false)).toBe("tier_2_developer");
+    expect(tierForSignals({ provider: "github", publicRepoCount: 0 }, false)).toBe("tier_1_community");
+    expect(tierForSignals({ provider: "discord", publicRepoCount: 0 }, false)).toBe("tier_1_community");
+    expect(tierForSignals(null, false)).toBe("tier_0_unverified");
+    expect(tierForSignals(null, true)).toBe("tier_3_maintainer");
+  });
+
+  it("never lowers a tier", () => {
+    expect(maxTier("tier_3_maintainer", "tier_1_community")).toBe("tier_3_maintainer");
+    expect(maxTier("tier_0_unverified", "tier_2_developer")).toBe("tier_2_developer");
+  });
+
+  it("parses provider profiles defensively", () => {
+    expect(parseOAuthProfile("github", { id: 1, login: "a", public_repos: 4, created_at: "2020-01-01T00:00:00Z" }))
+      .toMatchObject({ provider: "github", providerId: "1", publicRepoCount: 4 });
+    expect(parseOAuthProfile("github", { nope: true })).toBeNull();
+    expect(parseOAuthProfile("steam", { id: 1 })).toBeNull();
+  });
+
+  it("decodes Discord snowflake creation dates", () => {
+    expect(discordSnowflakeDate("175928847299117063")?.toISOString()).toBe("2016-04-30T11:18:25.796Z");
+    expect(discordSnowflakeDate("not-a-snowflake")).toBeNull();
+  });
+
+  it("sanitizes usernames", () => {
+    expect(sanitizeUsername("Cool Dev!!")).toBe("cool_dev_");
+    expect(sanitizeUsername("x")).toBe("user_x");
+  });
+});
+
+describe("maintainer repo ownership", () => {
+  it("requires a matching provider and owner login", () => {
+    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://github.com/Rin/recomp")).toBe(true);
+    expect(actorOwnsRepo({ username: "rin", oauthProvider: "gitlab" }, "https://github.com/rin/recomp")).toBe(false);
+    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://github.com/rinx/recomp")).toBe(false);
+    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://codeberg.org/rin/recomp")).toBe(false);
+  });
+});

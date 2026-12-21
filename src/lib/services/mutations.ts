@@ -1,0 +1,294 @@
+import { and, eq, sql } from "drizzle-orm";
+import {
+  projectReleases,
+  projects,
+  projectScoreSummaries,
+  reviews,
+  securityReports,
+  users,
+  type VerificationTier,
+} from "@db/schema";
+import type { Database } from "@/lib/db";
+import { atLeast, maxTier, type OAuthProvider } from "@/lib/auth/tiering";
+import { enqueueRecalculate, enqueueTelemetrySync } from "@/lib/queue/client";
+import { rateLimit, type RateLimitAction } from "@/lib/rateLimit";
+import { parseRepoUrl } from "@/lib/repoUrl";
+import { accountAgeDays, toStoredWeight, userTrustWeight } from "@/lib/scoring/weights";
+import type {
+  CreateProjectInput,
+  CreateReleaseInput,
+  CreateReviewInput,
+  CreateSecurityReportInput,
+} from "@/lib/validation/schemas";
+import { publishRelease } from "./releases";
+
+export class MutationError extends Error {
+  constructor(
+    public status: 400 | 401 | 403 | 404 | 409 | 429,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export interface Actor {
+  id: string;
+  username: string;
+  tier: VerificationTier;
+  oauthProvider: string | null;
+  accountCreatedAt: Date;
+}
+
+export async function loadActor(db: Database, userId: string): Promise<Actor | null> {
+  const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!u) return null;
+  return {
+    id: u.id,
+    username: u.username,
+    tier: u.tier,
+    oauthProvider: u.oauthProvider,
+    accountCreatedAt: u.oauthAccountCreatedAt ?? u.createdAt,
+  };
+}
+
+export interface MutationHooks {
+  /** Defaults to BullMQ; tests may override. */
+  onProjectChanged?: (projectId: string) => Promise<void>;
+  skipRateLimit?: boolean;
+}
+
+async function guard(actor: Actor, action: RateLimitAction, hooks: MutationHooks) {
+  if (hooks.skipRateLimit) return;
+  const rl = await rateLimit(action, actor.id);
+  if (!rl.allowed) {
+    throw new MutationError(429, `Rate limit exceeded. Retry in ${Math.ceil(rl.retryAfterMs / 1000)}s.`);
+  }
+}
+
+function requireTier(actor: Actor, min: VerificationTier, what: string) {
+  if (!atLeast(actor.tier, min)) {
+    throw new MutationError(403, `${what} requires ${min.replace(/_/g, " ")} or higher.`);
+  }
+}
+
+const changed = (hooks: MutationHooks, projectId: string) =>
+  (hooks.onProjectChanged ?? enqueueRecalculate)(projectId);
+
+const PROVIDER_FOR_HOST: Record<string, OAuthProvider | undefined> = {
+  "github.com": "github",
+  "gitlab.com": "gitlab",
+};
+
+/** Maintainer ownership: the actor's linked forge login matches the repo owner. */
+export function actorOwnsRepo(actor: Pick<Actor, "username" | "oauthProvider">, repoUrl: string): boolean {
+  const ref = parseRepoUrl(repoUrl);
+  if (!ref) return false;
+  const provider = PROVIDER_FOR_HOST[ref.host];
+  return (
+    provider !== undefined &&
+    actor.oauthProvider === provider &&
+    ref.owner.split("/")[0]!.toLowerCase() === actor.username.toLowerCase()
+  );
+}
+
+export async function createProject(
+  db: Database,
+  actor: Actor,
+  input: CreateProjectInput,
+  hooks: MutationHooks = {},
+) {
+  requireTier(actor, "tier_1_community", "Submitting a project");
+  await guard(actor, "createProject", hooks);
+
+  const ownsRepo = input.repoUrl ? actorOwnsRepo(actor, input.repoUrl) : false;
+
+  const project = await db.transaction(async (tx) => {
+    if (input.parentProjectId) {
+      const [parent] = await tx
+        .select({ id: projects.id })
+        .from(projects)
+        .where(eq(projects.id, input.parentProjectId))
+        .limit(1);
+      if (!parent) throw new MutationError(404, "Parent project not found.");
+    }
+    const [existing] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.slug, input.slug))
+      .limit(1);
+    if (existing) throw new MutationError(409, "A project with this slug already exists.");
+
+    const [row] = await tx
+      .insert(projects)
+      .values({ ...input, maintainerUserId: ownsRepo ? actor.id : null })
+      .returning();
+    await tx.insert(projectScoreSummaries).values({ projectId: row!.id }).onConflictDoNothing();
+    if (ownsRepo) {
+      await tx
+        .update(users)
+        .set({ tier: maxTier(actor.tier, "tier_3_maintainer") })
+        .where(eq(users.id, actor.id));
+    }
+    return row!;
+  });
+
+  if (project.repoUrl && !hooks.onProjectChanged) await enqueueTelemetrySync(project.id);
+  await changed(hooks, project.id);
+  return project;
+}
+
+export async function publishProjectRelease(
+  db: Database,
+  actor: Actor,
+  input: CreateReleaseInput,
+  hooks: MutationHooks = {},
+) {
+  const [project] = await db.select().from(projects).where(eq(projects.id, input.projectId)).limit(1);
+  if (!project) throw new MutationError(404, "Project not found.");
+  if (project.maintainerUserId !== actor.id) {
+    throw new MutationError(403, "Only the verified maintainer can publish releases.");
+  }
+  await guard(actor, "publishRelease", hooks);
+
+  const release = await publishRelease(db, input);
+  if (!release) throw new MutationError(409, "That version tag already exists.");
+  await changed(hooks, project.id);
+  return release;
+}
+
+async function loadReleaseWithProject(db: Database, releaseId: string) {
+  const [row] = await db
+    .select({
+      releaseId: projectReleases.id,
+      projectId: projects.id,
+      maintainerUserId: projects.maintainerUserId,
+    })
+    .from(projectReleases)
+    .innerJoin(projects, eq(projects.id, projectReleases.projectId))
+    .where(eq(projectReleases.id, releaseId))
+    .limit(1);
+  if (!row) throw new MutationError(404, "Release not found.");
+  return row;
+}
+
+export async function submitReview(
+  db: Database,
+  actor: Actor,
+  input: CreateReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const target = await loadReleaseWithProject(db, input.releaseId);
+  await guard(actor, "submitReview", hooks);
+
+  const isMaintainer = target.maintainerUserId === actor.id;
+  const baseWeight = toStoredWeight(
+    userTrustWeight({
+      tier: actor.tier,
+      accountAgeDays: accountAgeDays(actor.accountCreatedAt),
+      isProjectMaintainer: isMaintainer,
+    }),
+  );
+
+  const [row] = await db
+    .insert(reviews)
+    .values({
+      ...input,
+      hardwareNotes: input.hardwareNotes || null,
+      body: input.body || null,
+      projectId: target.projectId,
+      userId: actor.id,
+      baseWeight,
+    })
+    .onConflictDoNothing({ target: [reviews.releaseId, reviews.userId] })
+    .returning();
+  if (!row) throw new MutationError(409, "You have already reviewed this release.");
+
+  await changed(hooks, target.projectId);
+  return row;
+}
+
+export async function submitSecurityReport(
+  db: Database,
+  actor: Actor,
+  input: CreateSecurityReportInput,
+  hooks: MutationHooks = {},
+) {
+  requireTier(actor, "tier_1_community", "Filing a security report");
+  const target = await loadReleaseWithProject(db, input.releaseId);
+  if (target.maintainerUserId === actor.id) {
+    throw new MutationError(403, "Maintainers cannot file security reports against their own project.");
+  }
+  await guard(actor, "securityReport", hooks);
+
+  const reviewerWeight = toStoredWeight(
+    userTrustWeight({
+      tier: actor.tier,
+      accountAgeDays: accountAgeDays(actor.accountCreatedAt),
+      isProjectMaintainer: false,
+      boosted: true,
+    }),
+  );
+
+  const [row] = await db
+    .insert(securityReports)
+    .values({ ...input, projectId: target.projectId, reporterId: actor.id, reviewerWeight })
+    .returning();
+
+  await changed(hooks, target.projectId);
+  return row!;
+}
+
+/** Tier 2+ may attach a parent to a project that has none, provided it does not form a cycle. */
+export async function linkForkParent(
+  db: Database,
+  actor: Actor,
+  input: { projectId: string; parentProjectId: string },
+  hooks: MutationHooks = {},
+) {
+  requireTier(actor, "tier_2_developer", "Linking a fork parent");
+  if (input.projectId === input.parentProjectId) {
+    throw new MutationError(400, "A project cannot be its own parent.");
+  }
+  await guard(actor, "linkFork", hooks);
+
+  const result = await db.transaction(async (tx) => {
+    const [project] = await tx
+      .select()
+      .from(projects)
+      .where(eq(projects.id, input.projectId))
+      .for("update")
+      .limit(1);
+    if (!project) throw new MutationError(404, "Project not found.");
+    if (project.parentProjectId && project.maintainerUserId !== actor.id) {
+      throw new MutationError(409, "This project already has a fork parent.");
+    }
+
+    const cycle = await tx.execute<{ id: string }>(sql`
+      WITH RECURSIVE ancestors AS (
+        SELECT id, parent_project_id FROM projects WHERE id = ${input.parentProjectId}
+        UNION
+        SELECT p.id, p.parent_project_id FROM projects p
+        JOIN ancestors a ON p.id = a.parent_project_id
+      )
+      SELECT id FROM ancestors WHERE id = ${input.projectId} LIMIT 1
+    `);
+    if (cycle.length > 0) throw new MutationError(400, "That link would create a lineage cycle.");
+
+    const [parent] = await tx
+      .select({ id: projects.id })
+      .from(projects)
+      .where(eq(projects.id, input.parentProjectId))
+      .limit(1);
+    if (!parent) throw new MutationError(404, "Parent project not found.");
+
+    const [updated] = await tx
+      .update(projects)
+      .set({ parentProjectId: input.parentProjectId })
+      .where(and(eq(projects.id, input.projectId)))
+      .returning();
+    return updated!;
+  });
+
+  await changed(hooks, input.projectId);
+  return result;
+}
