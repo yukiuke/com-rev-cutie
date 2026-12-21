@@ -39,10 +39,16 @@ const allowlistedUrl = (hosts: readonly string[], label: string) =>
       message: `${label} must be an https URL on ${hosts.join(", ")}`,
     });
 
-export const repoUrlSchema = allowlistedUrl(REPO_HOSTS, "repo_url").refine(
-  (v) => new URL(v).pathname.split("/").filter(Boolean).length >= 2,
-  { message: "repo_url must point to an owner/repository path" },
-);
+export const repoUrlSchema = z
+  .string()
+  .trim()
+  .max(500)
+  .refine(
+    (v) =>
+      isAllowlistedHttpsUrl(v, REPO_HOSTS) &&
+      new URL(v).pathname.split("/").filter(Boolean).length >= 2,
+    { message: `repo_url must be an https owner/repository URL on ${REPO_HOSTS.join(", ")}` },
+  );
 
 export const evidenceUrlSchema = allowlistedUrl(EVIDENCE_HOSTS, "evidence_url");
 
