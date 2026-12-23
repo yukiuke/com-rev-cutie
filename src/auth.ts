@@ -7,6 +7,7 @@ import Nodemailer from "next-auth/providers/nodemailer";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { accounts, sessions, users, verificationTokens, type VerificationTier } from "@db/schema";
 import { applySignIn } from "@/lib/auth/applySignIn";
+import { SESSION_MAX_AGE_S } from "@/lib/auth/session";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 
@@ -54,7 +55,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth((): NextAuthConfig =
       verificationTokensTable: verificationTokens,
     }),
     providers: providers(),
-    session: { strategy: "database", maxAge: 30 * 24 * 60 * 60 },
+    session: { strategy: "database", maxAge: SESSION_MAX_AGE_S },
     secret: env().AUTH_SECRET,
     trustHost: true,
     pages: { signIn: "/signin" },

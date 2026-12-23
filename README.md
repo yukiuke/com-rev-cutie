@@ -99,7 +99,7 @@ podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
   -c "UPDATE users SET tier = 'tier_2_developer' WHERE email = 'you@example.com';"
 ```
 
-To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`.
+To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`. Steam needs no registration: set `AUTH_STEAM_ENABLED=true` in `.env` and restart the dev server. Steam accepts `localhost` as the return address.
 
 ### Trust tiers
 
@@ -108,7 +108,7 @@ Tiers are assigned on every sign-in and only ever go up, never down.
 | Tier | How you get it | Can do | Review weight |
 | --- | --- | --- | --- |
 | `tier_0_unverified` | Email magic link only | Write reviews | 0.4 |
-| `tier_1_community` | Discord, or GitHub/GitLab with no public repos | Above, plus submit projects and file security reports | 1.0 |
+| `tier_1_community` | Discord, Steam, or GitHub/GitLab with no public repos | Above, plus submit projects and file security reports | 1.0 |
 | `tier_2_developer` | GitHub or GitLab account with at least one public repo | Above, plus link fork lineage | 1.6 (2.0 for originality and security) |
 | `tier_3_maintainer` | Submitting a project whose repo owner matches your linked forge login | Above, plus publish releases for your own projects | 1.6 (2.0), but **0** on your own projects |
 
@@ -178,7 +178,7 @@ All configuration is read from environment variables, which come from `.env` in 
 
 ### Authentication providers
 
-A provider is enabled only when **both** its ID and secret are set. Every provider's callback URL follows the pattern `<AUTH_URL>/api/auth/callback/<provider>`.
+An OAuth provider is enabled only when **both** its ID and secret are set. Their callback URLs follow the pattern `<AUTH_URL>/api/auth/callback/<provider>`. Steam is the exception on both counts; see the notes below the table.
 
 | Provider | Variables | Where to create credentials | Callback path | Scopes | Profile data used |
 | --- | --- | --- | --- | --- | --- |
@@ -186,13 +186,14 @@ A provider is enabled only when **both** its ID and secret are set. Every provid
 | GitLab | `AUTH_GITLAB_ID`, `AUTH_GITLAB_SECRET` | gitlab.com → Preferences → Applications | `/api/auth/callback/gitlab` | `read_user read_api` (both required) | Numeric ID, `username`, account `created_at`, plus the public project count from the GitLab API |
 | Discord | `AUTH_DISCORD_ID`, `AUTH_DISCORD_SECRET` | Discord Developer Portal → Applications → OAuth2 | `/api/auth/callback/discord` | Defaults (`identify`, `email`) | Snowflake ID (account age is derived from it), `username` |
 | Email | `EMAIL_SERVER`, `EMAIL_FROM` | Any SMTP provider | `/api/auth/callback/nodemailer` | — | Email address only |
+| Steam | `AUTH_STEAM_ENABLED=true`, optional `STEAM_WEB_API_KEY` | No app registration needed; the optional key comes from steamcommunity.com/dev/apikey | `/api/auth/steam/callback` | — (OpenID 2.0) | SteamID64. With the API key and a public profile: `personaname` (becomes your username) and `timecreated` (account age) |
 
 Notes on providers:
 
 - **Email:** `EMAIL_SERVER` is an SMTP connection URL, e.g. `smtp://user:pass@smtp.example.com:587`. `EMAIL_FROM` is the sender address. In development, leaving `EMAIL_SERVER` empty prints magic links to the console. In production, leaving it empty disables email sign-in.
 - **GitLab:** only gitlab.com is supported. Self-hosted GitLab instances aren't.
 - **Codeberg:** accepted as a repository host, but there's no Codeberg sign-in yet, so Codeberg-hosted projects can't be maintainer-verified.
-- **Steam:** not supported. It only offers OpenID 2.0, which Auth.js v5 doesn't implement.
+- **Steam:** Steam only offers OpenID 2.0, which Auth.js v5 doesn't implement, so it's handled by two custom routes (`src/app/api/auth/steam/`). They verify the assertion with Steam, then write the same `users`, `accounts`, and `sessions` rows Auth.js would, so sessions and sign-out work the same as for other providers. Steam accounts get the Community tier. Signing in with Steam while already signed in links Steam to your current account; a Steam account already linked to someone else is refused. Private profiles yield no display name or account age, even with the API key. The callback uses `AUTH_URL` as the site origin, so set it correctly in production.
 - **Linked accounts:** the first OAuth provider you sign in with becomes the anchor for your account age. Later providers can still raise your tier.
 
 ### Worker telemetry (optional)
@@ -203,9 +204,9 @@ Telemetry sources without a token are skipped; requests to sources with a token 
 | --- | --- |
 | `GITHUB_API_TOKEN` | GitHub token (no scopes needed for public repos) for fetching last-push date, license, CI workflows, and latest release. Without it, requests are unauthenticated and limited to 60 per hour. |
 | `GITLAB_API_TOKEN` | GitLab token with `read_api`, for the same metadata on gitlab.com projects. |
+| `VIRUSTOTAL_API_KEY` | VirusTotal API key for looking up release SHA-256 hashes. Without it, the VirusTotal part of the security trust index is skipped. |
 
 Codeberg repositories are always queried without a token.
-| `VIRUSTOTAL_API_KEY` | VirusTotal API key for looking up release SHA-256 hashes. Without it, the VirusTotal part of the security trust index is skipped. |
 
 ### Fixed policy (not configurable)
 
@@ -213,11 +214,12 @@ These live in code on purpose, so changing them goes through review:
 
 - **Repository hosts** (`repo_url`): HTTPS on `github.com`, `gitlab.com`, `codeberg.org`.
 - **Evidence hosts** (`evidence_url` on security reports): HTTPS on `www.virustotal.com`, `virustotal.com`, `www.hybrid-analysis.com`, `any.run`.
-- **Rate limits** (`src/lib/rateLimit.ts`). Search is limited per IP address; everything else is limited per signed-in user:
+- **Rate limits** (`src/lib/rateLimit.ts`). Search and Steam sign-in are limited per IP address; everything else is limited per signed-in user:
 
 | Action | Limit |
 | --- | --- |
 | Search | 60 per minute |
+| Steam sign-in (start and callback combined) | 20 per 10 minutes |
 | Write a review | 10 per hour |
 | Link a fork | 20 per hour |
 | Submit a project | 5 per day |

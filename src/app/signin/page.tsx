@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { configuredProviders } from "@/auth";
 import { signInAction } from "@/app/actions";
+import { env } from "@/lib/env";
 
 export const metadata: Metadata = { title: "Sign in" };
 export const dynamic = "force-dynamic";
@@ -12,10 +13,18 @@ const TIER_HINT: Record<string, string> = {
   discord: "Community tier (1.0x weight)",
 };
 
-export default function SignInPage() {
+const ERROR_MESSAGE: Record<string, string> = {
+  steam: "Steam sign-in couldn't be completed. Please try again.",
+  steam_linked: "That Steam account is already linked to a different user.",
+};
+
+export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const { error } = await searchParams;
+  const errorMessage = error ? ERROR_MESSAGE[error] : undefined;
   const providers = configuredProviders();
   const oauth = providers.filter((p) => p.id !== "nodemailer");
   const hasEmail = providers.some((p) => p.id === "nodemailer");
+  const hasSteam = env().AUTH_STEAM_ENABLED;
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
@@ -29,6 +38,12 @@ export default function SignInPage() {
         </p>
       </section>
 
+      {errorMessage && (
+        <p role="alert" className="tile border-2 border-lineage p-4 text-sm font-medium">
+          {errorMessage}
+        </p>
+      )}
+
       {oauth.map((p) => (
         <form key={p.id} action={signInAction} className="tile p-4">
           <input type="hidden" name="provider" value={p.id} />
@@ -41,6 +56,21 @@ export default function SignInPage() {
           </button>
         </form>
       ))}
+
+      {hasSteam && (
+        <div className="tile p-4">
+          {/* Full-page navigation: a form would trip CSP form-action on the off-site redirect, and
+              next/link would prefetch the route, minting state cookies and burning rate-limit slots. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
+          <a
+            href="/api/auth/steam/login"
+            className="flex w-full items-center justify-between rounded-xl bg-cta px-4 py-3 font-semibold text-ink transition hover:brightness-105"
+          >
+            <span>Sign in through Steam</span>
+            <span className="text-xs font-medium opacity-80">Community tier (1.0x weight)</span>
+          </a>
+        </div>
+      )}
 
       {hasEmail && (
         <form action={signInAction} className="tile flex flex-col gap-3 p-4">
@@ -63,7 +93,7 @@ export default function SignInPage() {
         </form>
       )}
 
-      {providers.length === 0 && (
+      {providers.length === 0 && !hasSteam && (
         <p className="tile p-4 text-sm">
           No sign-in providers are configured. Add OAuth credentials to <code>.env</code>.
         </p>

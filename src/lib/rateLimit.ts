@@ -13,6 +13,7 @@ export const RATE_LIMITS = {
   submitReview: { limit: 10, windowMs: 3_600_000 },
   securityReport: { limit: 5, windowMs: 24 * 3_600_000 },
   linkFork: { limit: 20, windowMs: 3_600_000 },
+  steamLogin: { limit: 20, windowMs: 600_000 },
 } as const satisfies Record<string, RateLimitRule>;
 
 export type RateLimitAction = keyof typeof RATE_LIMITS;

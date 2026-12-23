@@ -1,0 +1,53 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { auth } from "@/auth";
+import { appBaseUrl, clientIp } from "@/lib/api";
+import { sessionCookie } from "@/lib/auth/session";
+import { STEAM_STATE_COOKIE, steamCallbackSchema } from "@/lib/auth/steam";
+import { completeSteamSignIn, SteamSignInError } from "@/lib/auth/steamSignIn";
+import { db } from "@/lib/db";
+import { env } from "@/lib/env";
+import { rateLimit } from "@/lib/rateLimit";
+import { redis } from "@/lib/redis";
+
+export async function GET(req: NextRequest) {
+  const e = env();
+  if (!e.AUTH_STEAM_ENABLED) return new NextResponse(null, { status: 404 });
+
+  const base = appBaseUrl(req);
+  const secure = base.startsWith("https:");
+  const fail = (code: "steam" | "steam_linked" = "steam") => {
+    const res = NextResponse.redirect(new URL(`/signin?error=${code}`, base), 303);
+    res.cookies.delete({ name: STEAM_STATE_COOKIE, path: "/api/auth/steam" });
+    return res;
+  };
+
+  const rl = await rateLimit("steamLogin", clientIp(req));
+  if (!rl.allowed) return fail();
+
+  const parsed = steamCallbackSchema.safeParse(Object.fromEntries(new URL(req.url).searchParams));
+  if (!parsed.success) return fail();
+
+  try {
+    const session = await auth();
+    const result = await completeSteamSignIn(db(), redis(), {
+      params: parsed.data,
+      stateCookie: req.cookies.get(STEAM_STATE_COOKIE)?.value,
+      baseUrl: base,
+      currentUserId: session?.user?.id ?? null,
+      steamApiKey: e.STEAM_WEB_API_KEY,
+    });
+
+    const res = NextResponse.redirect(new URL("/", base), 303);
+    const cookie = sessionCookie(result.token, result.expires, secure);
+    res.cookies.set(cookie.name, cookie.value, cookie.options);
+    res.cookies.delete({ name: STEAM_STATE_COOKIE, path: "/api/auth/steam" });
+    return res;
+  } catch (err) {
+    if (err instanceof SteamSignInError) {
+      console.warn("[auth] steam sign-in rejected:", err.code);
+      return fail(err.code === "already_linked" ? "steam_linked" : "steam");
+    }
+    console.error("[auth] steam sign-in error", err);
+    return fail();
+  }
+}

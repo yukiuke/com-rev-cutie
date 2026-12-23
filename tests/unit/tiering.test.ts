@@ -28,6 +28,25 @@ describe("tier assignment", () => {
       .toMatchObject({ provider: "github", providerId: "1", publicRepoCount: 4 });
     expect(parseOAuthProfile("github", { nope: true })).toBeNull();
     expect(parseOAuthProfile("steam", { id: 1 })).toBeNull();
+    expect(parseOAuthProfile("myspace", { id: 1 })).toBeNull();
+  });
+
+  it("parses Steam profiles with and without public data", () => {
+    expect(
+      parseOAuthProfile("steam", { steamid: "76561197960435530", personaname: "Rin", timecreated: 1063407589 }),
+    ).toEqual({
+      provider: "steam",
+      providerId: "76561197960435530",
+      login: "Rin",
+      accountCreatedAt: new Date(1063407589 * 1000),
+      publicRepoCount: 0,
+    });
+    expect(parseOAuthProfile("steam", { steamid: "76561197960435530" })).toMatchObject({
+      login: null,
+      accountCreatedAt: null,
+    });
+    expect(parseOAuthProfile("steam", { steamid: "123" })).toBeNull();
+    expect(tierForSignals({ provider: "steam", publicRepoCount: 0 }, false)).toBe("tier_1_community");
   });
 
   it("decodes Discord snowflake creation dates", () => {

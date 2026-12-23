@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { auth } from "@/auth";
 import { db } from "@/lib/db";
+import { env } from "@/lib/env";
 import { loadActor, MutationError, type Actor } from "@/lib/services/mutations";
 
 export function jsonError(status: number, error: string, details?: unknown) {
@@ -35,6 +36,11 @@ export function handleRouteError(err: unknown) {
   if (err instanceof z.ZodError) return jsonError(400, "Validation failed.", z.flattenError(err));
   console.error("[api] unexpected error", err);
   return jsonError(500, "Internal error.");
+}
+
+/** Public origin of the site; AUTH_URL wins so proxied requests don't leak internal hosts. */
+export function appBaseUrl(req: Request): string {
+  return new URL(env().AUTH_URL ?? req.url).origin;
 }
 
 export function clientIp(req: Request): string {

@@ -5,6 +5,11 @@ const optional = z
   .optional()
   .transform((v) => (v && v.length > 0 ? v : undefined));
 
+const flag = z
+  .union([z.literal(""), z.stringbool()])
+  .optional()
+  .transform((v) => v === true);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.url(),
@@ -17,6 +22,8 @@ const envSchema = z.object({
   AUTH_GITLAB_SECRET: optional,
   AUTH_DISCORD_ID: optional,
   AUTH_DISCORD_SECRET: optional,
+  AUTH_STEAM_ENABLED: flag,
+  STEAM_WEB_API_KEY: optional,
   EMAIL_SERVER: optional,
   EMAIL_FROM: optional,
   GITHUB_API_TOKEN: optional,

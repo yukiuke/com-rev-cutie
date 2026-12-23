@@ -3,7 +3,7 @@ import type { VerificationTier } from "@db/schema";
 
 export { atLeast, maxTier, tierRank, TIER_ORDER } from "./tiers";
 
-export type OAuthProvider = "github" | "gitlab" | "discord";
+export type OAuthProvider = "github" | "gitlab" | "discord" | "steam";
 
 export interface OAuthSignals {
   provider: OAuthProvider;
@@ -33,6 +33,11 @@ const gitlabProfile = z.object({
   created_at: z.string().optional(),
 });
 const discordProfile = z.object({ id: z.string(), username: z.string() });
+const steamProfile = z.object({
+  steamid: z.string().regex(/^\d{17}$/),
+  personaname: z.string().nullish(),
+  timecreated: z.number().int().positive().nullish(),
+});
 
 const toDate = (s: string | undefined) => {
   if (!s) return null;
@@ -75,13 +80,24 @@ export function parseOAuthProfile(provider: string, profile: unknown): OAuthSign
         publicRepoCount: 0,
       };
     }
+    case "steam": {
+      const p = steamProfile.safeParse(profile);
+      if (!p.success) return null;
+      return {
+        provider,
+        providerId: p.data.steamid,
+        login: p.data.personaname || null,
+        accountCreatedAt: p.data.timecreated ? new Date(p.data.timecreated * 1000) : null,
+        publicRepoCount: 0,
+      };
+    }
     default:
       return null;
   }
 }
 
 /**
- * GitHub/GitLab with public repos -> developer, Discord -> community,
+ * GitHub/GitLab with public repos -> developer, Discord/Steam -> community,
  * anything else (email) -> unverified. Maintainer status is layered on top.
  */
 export function tierForSignals(
