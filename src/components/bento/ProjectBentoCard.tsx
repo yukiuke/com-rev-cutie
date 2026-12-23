@@ -28,7 +28,7 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
   return (
     <Link
       href={`/p/${project.slug}`}
-      className="tile group relative flex min-h-48 flex-col gap-3 p-5 outline-none transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_30px_-12px_rgb(14_9_32/0.35)] focus-visible:ring-2 focus-visible:ring-cta"
+      className="tile group relative flex min-h-48 flex-col gap-3 p-5 outline-none transition-[translate,filter,border-radius] duration-200 hover:-translate-y-0.5 hover:rounded-b-none hover:drop-shadow-[0_12px_18px_rgb(14_9_32/0.22)] focus-visible:rounded-b-none focus-visible:ring-2 focus-visible:ring-cta motion-reduce:transition-none"
     >
       <div className="flex items-start justify-between gap-2">
         <TypePill type={project.type} />
@@ -57,38 +57,41 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
         )}
       </div>
 
-      <div className="grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 ease-out group-hover:grid-rows-[1fr] group-focus-visible:grid-rows-[1fr]">
-        <div className="min-h-0 overflow-hidden">
-          <div className="flex flex-col gap-1.5 border-t border-ink/10 pt-3">
-            <MetricBar label="Perf" value={project.performance} />
-            <MetricBar label="Orig" value={project.originality} />
-            <MetricBar label="Comp" value={project.completeness} />
-            <MetricBar label="Setup" value={project.setupEase} />
-          </div>
-          {osEntries.length > 0 && (
-            <div className="mt-3 flex flex-wrap gap-1">
-              {osEntries.map(([o, v]) => (
-                <span
-                  key={o}
-                  className={`pill ${o === os ? "bg-ink text-card" : "bg-ink/5 text-ink/80"}`}
-                >
-                  {osShort(o)} <span className="font-mono">{v.avg.toFixed(1)}</span>
-                  <span className="opacity-60">({v.count})</span>
-                </span>
-              ))}
-            </div>
-          )}
-          {project.topTags.length > 0 && (
-            <p className="mt-2 text-[11px] text-ink/60">{project.topTags.map(tagLabel).join(" · ")}</p>
-          )}
-        </div>
-      </div>
-
       <div className="mt-auto flex items-end justify-between pt-1 text-xs text-ink/50">
         <span>{project.totalReviews} weighted reviews</span>
         <span className="font-mono text-sm font-bold text-ink tabular-nums" title="Composite Signal Score">
           {Math.round(project.signal)}
         </span>
+      </div>
+
+      {/* Out of flow so expanding never resizes the grid row; overlays the row below instead. */}
+      <div className="absolute -inset-x-px top-full grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 ease-out group-hover:grid-rows-[1fr] group-focus-visible:grid-rows-[1fr] motion-reduce:transition-none">
+        <div className="min-h-0 overflow-hidden">
+          <div className="rounded-b-tile border border-t-0 border-ink/8 bg-card px-5 pt-3 pb-5">
+            <div className="flex flex-col gap-1.5">
+              <MetricBar label="Perf" value={project.performance} />
+              <MetricBar label="Orig" value={project.originality} />
+              <MetricBar label="Comp" value={project.completeness} />
+              <MetricBar label="Setup" value={project.setupEase} />
+            </div>
+            {osEntries.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1">
+                {osEntries.map(([o, v]) => (
+                  <span
+                    key={o}
+                    className={`pill ${o === os ? "bg-ink text-card" : "bg-ink/5 text-ink/80"}`}
+                  >
+                    {osShort(o)} <span className="font-mono">{v.avg.toFixed(1)}</span>
+                    <span className="opacity-60">({v.count})</span>
+                  </span>
+                ))}
+              </div>
+            )}
+            {project.topTags.length > 0 && (
+              <p className="mt-2 text-[11px] text-ink/60">{project.topTags.map(tagLabel).join(" · ")}</p>
+            )}
+          </div>
+        </div>
       </div>
     </Link>
   );

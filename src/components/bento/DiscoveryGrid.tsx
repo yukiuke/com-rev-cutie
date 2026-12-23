@@ -86,6 +86,7 @@ export function DiscoveryGrid({
               <m.li
                 key={p.id}
                 layout
+                className="relative hover:z-10 focus-within:z-10"
                 initial={{ opacity: 0, scale: 0.97 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.97 }}
