@@ -5,6 +5,7 @@ import {
   boolean,
   char,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -287,4 +288,20 @@ export const projectScoreSummaries = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("idx_summaries_signal_sort").on(sql`${t.compositeSignalScore} DESC`)],
+);
+
+/** One snapshot per project per UTC day; the last recalculation of the day wins. */
+export const projectScoreHistory = pgTable(
+  "project_score_history",
+  {
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    compositeSignalScore: numeric("composite_signal_score", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    securityTrustIndex: numeric("security_trust_index", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    totalReviews: integer("total_reviews").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.day] })],
 );

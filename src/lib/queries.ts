@@ -1,8 +1,9 @@
-import { and, desc, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
 import {
   games,
   projectReleases,
   projects,
+  projectScoreHistory,
   projectScoreSummaries,
   projectType,
   reviews,
@@ -15,6 +16,7 @@ import {
 } from "@db/schema";
 import { db } from "@/lib/db";
 import { LOW_ORIGINALITY_THRESHOLD } from "@/lib/scoring/bayesian";
+import { dailyWindow, fillDailySeries, todayUtc, type DayPoint } from "@/lib/scoring/history";
 import { vtVerdict, type VtVerdict } from "@/lib/scoring/securityIndex";
 import type { ProjectSearchInput } from "@/lib/validation/schemas";
 
@@ -38,7 +40,22 @@ export interface ProjectCard {
   sentiment: string;
   topTags: string[];
   osBreakdown: OsBreakdown;
+  /** Composite signal per UTC day, oldest first, ending today; `null` before the first snapshot. */
+  history: (number | null)[];
 }
+
+export const CARD_HISTORY_DAYS = 30;
+
+/**
+ * Lower bound for a history window starting at `start`: the last snapshot on or before `start`
+ * (so carry-forward has a starting value), or `start` itself when none exists.
+ */
+const historyFloor = (projectId: SQL | string, start: string) => sql`(
+  SELECT COALESCE(MAX(x.day), ${start}::date) FROM ${projectScoreHistory} x
+  WHERE x.project_id = ${projectId} AND x.day <= ${start}::date
+)`;
+
+const parseJson = <T>(v: unknown): T => (typeof v === "string" ? JSON.parse(v) : v) as T;
 
 const cardColumns = {
   id: projects.id,
@@ -66,6 +83,8 @@ const cardColumns = {
 const FUZZY_THRESHOLD = 0.35;
 
 export async function searchProjects(input: ProjectSearchInput): Promise<ProjectCard[]> {
+  const today = todayUtc();
+  const start = dailyWindow(CARD_HISTORY_DAYS, today)[0]!;
   const filters: SQL[] = [];
   const q = input.q.trim();
   if (q) {
@@ -95,14 +114,62 @@ export async function searchProjects(input: ProjectSearchInput): Promise<Project
       ]
     : [desc(projectScoreSummaries.compositeSignalScore)];
 
-  return db()
-    .select(cardColumns)
+  const rows = await db()
+    .select({
+      ...cardColumns,
+      historyPoints: sql<DayPoint[]>`COALESCE((
+        SELECT json_agg(json_build_object('day', h.day, 'value', h.composite_signal_score::float) ORDER BY h.day)
+        FROM ${projectScoreHistory} h
+        WHERE h.project_id = ${projects.id}
+          AND h.day <= ${today}::date
+          AND h.day >= ${historyFloor(sql`${projects.id}`, start)}
+      ), '[]'::json)`.mapWith((v) => parseJson<DayPoint[]>(v)),
+    })
     .from(projects)
     .innerJoin(games, eq(games.id, projects.gameId))
     .leftJoin(projectScoreSummaries, eq(projectScoreSummaries.projectId, projects.id))
     .where(filters.length ? and(...filters) : undefined)
     .orderBy(...order)
     .limit(input.limit);
+
+  return rows.map(({ historyPoints, ...card }) => ({
+    ...card,
+    history: fillDailySeries(historyPoints, CARD_HISTORY_DAYS, today),
+  }));
+}
+
+export interface ScoreHistory {
+  /** UTC days, oldest first, ending today. */
+  days: string[];
+  signal: (number | null)[];
+  sti: (number | null)[];
+}
+
+export const DETAIL_HISTORY_DAYS = 365;
+
+export async function getScoreHistory(projectId: string, days = DETAIL_HISTORY_DAYS): Promise<ScoreHistory> {
+  const today = todayUtc();
+  const window = dailyWindow(days, today);
+  const rows = await db()
+    .select({
+      day: projectScoreHistory.day,
+      signal: projectScoreHistory.compositeSignalScore,
+      sti: projectScoreHistory.securityTrustIndex,
+    })
+    .from(projectScoreHistory)
+    .where(
+      and(
+        eq(projectScoreHistory.projectId, projectId),
+        lte(projectScoreHistory.day, today),
+        gte(projectScoreHistory.day, historyFloor(projectId, window[0]!)),
+      ),
+    )
+    .orderBy(projectScoreHistory.day);
+  return {
+    days: window,
+    signal: fillDailySeries(rows.map((r) => ({ day: r.day, value: r.signal })), days, today),
+    sti: fillDailySeries(rows.map((r) => ({ day: r.day, value: r.sti })), days, today),
+  };
 }
 
 export interface EcosystemPulse {
@@ -329,7 +396,7 @@ export async function getProjectDetail(slug: string) {
     .limit(1);
   if (!project) return null;
 
-  const [releaseRows, reviewRows, lineage] = await Promise.all([
+  const [releaseRows, reviewRows, lineage, history] = await Promise.all([
     database
       .select()
       .from(projectReleases)
@@ -362,6 +429,7 @@ export async function getProjectDetail(slug: string) {
       .orderBy(desc(reviews.helpfulUpvotes), desc(reviews.createdAt))
       .limit(200),
     getLineage(project.id),
+    getScoreHistory(project.id),
   ]);
 
   const releases: ReleaseInfo[] = releaseRows.map((r) => ({
@@ -380,7 +448,7 @@ export async function getProjectDetail(slug: string) {
     isMaintainer: userId === project.maintainerUserId,
   }));
 
-  return { project, releases, reviews: reviewList, lineage };
+  return { project, releases, reviews: reviewList, lineage, history };
 }
 
 export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;

@@ -12,7 +12,9 @@ import {
   slopDampener,
   type DimensionScores,
 } from "@/lib/scoring/bayesian";
+import { formatDelta, seriesDelta } from "@/lib/scoring/history";
 import { SegmentedBar, type Segment } from "@/components/charts/SegmentedBar";
+import { Sparkline } from "@/components/charts/Sparkline";
 import { osShade, OsShareBar } from "@/components/charts/OsShareBar";
 import { AiTag, SecurityShield, SentimentPill, TypePill } from "./Pills";
 
@@ -79,6 +81,31 @@ function SignalComposition({ project }: { project: ProjectCard }) {
   );
 }
 
+function SignalTrend({ history }: { history: (number | null)[] }) {
+  const change = seriesDelta(history);
+  if (!change) {
+    return <p className="mb-3 text-[11px] text-ink/50">30-day signal · Collecting history</p>;
+  }
+  const known = history.filter((v): v is number => v !== null);
+  const domain: [number, number] = [Math.max(0, Math.min(...known) - 5), Math.min(100, Math.max(...known) + 5)];
+  const tone = Math.round(change.delta) === 0 ? "text-ink/50" : change.delta > 0 ? "text-ink" : "text-lineage";
+  return (
+    <div className="mb-3 flex items-center gap-2.5">
+      <span className="shrink-0 text-[11px] text-ink/60">30-day signal</span>
+      <Sparkline
+        values={history}
+        domain={domain}
+        endDot
+        className="h-6 w-full min-w-0"
+        strokeClassName="stroke-cta"
+        fillClassName="fill-cta/15"
+        label={`Signal over the last ${history.length} days: ${Math.round(change.first)} to ${Math.round(change.last)}`}
+      />
+      <span className={`shrink-0 font-mono text-xs font-bold tabular-nums ${tone}`}>{formatDelta(change.delta)}</span>
+    </div>
+  );
+}
+
 export function orderOsBreakdown(
   breakdown: ProjectCard["osBreakdown"],
   preferred: TargetOs | null,
@@ -139,6 +166,7 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
       <div className="absolute -inset-x-px top-full grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 ease-out group-hover:grid-rows-[1fr] group-focus-visible:grid-rows-[1fr] motion-reduce:transition-none">
         <div className="min-h-0 overflow-hidden">
           <div className="rounded-b-tile border border-t-0 border-ink/8 bg-card px-5 pt-3 pb-5">
+            <SignalTrend history={project.history} />
             <SignalComposition project={project} />
             {osEntries.length > 0 && (
               <div className="mt-3 flex flex-col gap-1.5">

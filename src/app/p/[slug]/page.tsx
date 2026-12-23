@@ -13,6 +13,7 @@ import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
 import { ReleasePanel } from "@/components/project/ReleasePanel";
 import { ReviewForm, SecurityReportForm } from "@/components/project/ReviewForms";
+import { ScoreHistoryPanel } from "@/components/project/ScoreHistoryPanel";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ function SourceSignal({ on, label }: { on: boolean; label: string }) {
 export default async function ProjectPage({ params }: Params) {
   const detail = await load((await params).slug);
   if (!detail) notFound();
-  const { project, releases, reviews, lineage } = detail;
+  const { project, releases, reviews, lineage, history } = detail;
 
   const viewer = await getViewer();
   const canLinkFork = viewer ? atLeast(viewer.tier, "tier_2_developer") : false;
@@ -135,6 +136,8 @@ export default async function ProjectPage({ params }: Params) {
           options={forkOptions}
         />
       </section>
+
+      <ScoreHistoryPanel history={history} />
 
       <div className="lg:col-span-6">
         <TestimonialWall reviews={reviews} releases={releases} />

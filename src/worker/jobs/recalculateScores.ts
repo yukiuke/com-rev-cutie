@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import {
   projectReleases,
   projects,
+  projectScoreHistory,
   projectScoreSummaries,
   reviews,
   securityReports,
@@ -75,10 +76,24 @@ export async function recalculateProject(
   });
 
   const values = { ...summary, updatedAt: new Date() };
-  await db
-    .insert(projectScoreSummaries)
-    .values({ projectId, ...values })
-    .onConflictDoUpdate({ target: projectScoreSummaries.projectId, set: values });
+  const snapshot = {
+    compositeSignalScore: summary.compositeSignalScore,
+    securityTrustIndex: summary.securityTrustIndex,
+    totalReviews: summary.totalReviews,
+  };
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(projectScoreSummaries)
+      .values({ projectId, ...values })
+      .onConflictDoUpdate({ target: projectScoreSummaries.projectId, set: values });
+    await tx
+      .insert(projectScoreHistory)
+      .values({ projectId, day: sql`(now() AT TIME ZONE 'UTC')::date`, ...snapshot })
+      .onConflictDoUpdate({
+        target: [projectScoreHistory.projectId, projectScoreHistory.day],
+        set: { ...snapshot, recordedAt: sql`now()` },
+      });
+  });
 
   return summary;
 }

@@ -11,6 +11,7 @@ import {
   games,
   projectReleases,
   projects,
+  projectScoreHistory,
   reviews,
   securityReports,
   users,
@@ -22,6 +23,8 @@ import {
 import { db, sql } from "../src/lib/db";
 import { toStoredWeight, userTrustWeight, accountAgeDays } from "../src/lib/scoring/weights";
 import { recalculateProject } from "../src/worker/jobs/recalculateScores";
+import type { ProjectSummary } from "../src/lib/scoring/aggregate";
+import { dailyWindow, todayUtc } from "../src/lib/scoring/history";
 import type { REVIEW_TAGS } from "../src/lib/constants";
 
 type Tag = (typeof REVIEW_TAGS)[number];
@@ -40,6 +43,12 @@ const pick = <T>(arr: readonly T[]): T => arr[Math.floor(rand() * arr.length)] a
 const daysAgo = (d: number) => new Date(Date.now() - d * 86_400_000);
 const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 const clampRating = (v: number) => Math.min(5, Math.max(1, Math.round(v * 2) / 2));
+const round2 = (v: number) => Math.round(v * 100) / 100;
+const walk = (prev: number, target: number) =>
+  Math.min(100, Math.max(0, prev + (target - prev) * 0.08 + (rand() - 0.5) * 4));
+
+const HISTORY_DAYS = 90;
+const THREAT_DAYS_AGO = 20;
 
 const GAMES = [
   { slug: "super-smash-bros-melee", title: "Super Smash Bros. Melee", originalPlatform: "GameCube", releaseYear: 2001 },
@@ -233,7 +242,7 @@ async function main() {
 
   console.log("Resetting tables...");
   await database.execute(
-    dsql`TRUNCATE security_reports, reviews, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
+    dsql`TRUNCATE security_reports, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
   );
 
   const gameRows = await database.insert(games).values(GAMES).returning();
@@ -371,12 +380,46 @@ async function main() {
   }
 
   console.log("Computing score summaries...");
+  const current = new Map<string, ProjectSummary>();
   for (const [slug, id] of projectId) {
     const s = await recalculateProject(database, id);
+    if (s) current.set(slug, s);
     console.log(
       `  ${slug.padEnd(24)} signal=${s?.compositeSignalScore} sti=${s?.securityTrustIndex} badge="${s?.sentimentBadge}"`,
     );
   }
+
+  console.log("Generating synthetic score history...");
+  const days = dailyWindow(HISTORY_DAYS, todayUtc()).reverse(); // days[d] = d days ago
+  const historyRows: (typeof projectScoreHistory.$inferInsert)[] = [];
+  for (const p of PROJECTS) {
+    const s = current.get(p.slug);
+    if (!s) continue;
+    const ageDays = p.releases[0]!.days + 10;
+    // Walk backwards from today's values, reverting toward a target so the line ends where scores are now.
+    let signal = s.compositeSignalScore;
+    let trust = s.securityTrustIndex;
+    for (let d = 1; d < Math.min(HISTORY_DAYS, ageDays); d++) {
+      // melee-native-ez was healthy until a threat was verified ~20 days ago.
+      const preThreat = p.slug === "melee-native-ez" && d >= THREAT_DAYS_AGO;
+      if (p.slug === "melee-native-ez" && d === THREAT_DAYS_AGO) {
+        signal = 45;
+        trust = 68;
+      }
+      signal = walk(signal, preThreat ? 45 : s.compositeSignalScore);
+      trust = walk(trust, preThreat ? 68 : s.securityTrustIndex);
+      if (rand() < 0.35) continue; // no recalculation that day
+      historyRows.push({
+        projectId: projectId.get(p.slug)!,
+        day: days[d]!,
+        compositeSignalScore: round2(signal),
+        securityTrustIndex: round2(trust),
+        totalReviews: Math.max(0, s.totalReviews - Math.floor(d / 12)),
+      });
+    }
+  }
+  await database.insert(projectScoreHistory).values(historyRows).onConflictDoNothing();
+  console.log(`  ${historyRows.length} history rows`);
 
   await sql().end();
   console.log("Seed complete.");
