@@ -5,6 +5,7 @@ import type { ReleaseInfo } from "@/lib/queries";
 import { atLeast } from "@/lib/auth/tiers";
 import { relativeTime, shortHash, TONE_PILL } from "@/lib/format";
 import { useUserContext } from "@/components/providers/UserContextProvider";
+import { HelpLink } from "@/components/HelpLink";
 import { InfoIcon } from "@/components/icons";
 
 const VERDICT: Record<ReleaseInfo["vtVerdict"], { label: string; tone: keyof typeof TONE_PILL }> = {
@@ -78,12 +79,15 @@ export function ReleasePanel({
           )}
         </span>
         {selected.vtVerdict === "heuristic" && (
-          <span
-            className="pill bg-ink/5 text-ink/70"
-            title="1-3 engines flag the binary. Common for unsigned homebrew; no score penalty."
-          >
-            <InfoIcon size={11} /> No penalty
-          </span>
+          <>
+            <span
+              className="pill bg-ink/5 text-ink/70"
+              title="1-3 engines flag the binary. Common for unsigned homebrew; no score penalty."
+            >
+              <InfoIcon size={11} /> No penalty
+            </span>
+            <HelpLink id="unsigned-heuristic" label="What is an Unsigned Binary Heuristic?" />
+          </>
         )}
         {!selected.isLatest && <span className="pill bg-lineage text-ink">Outdated</span>}
       </div>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { configuredProviders } from "@/auth";
 import { signInAction } from "@/app/actions";
+import { HelpLink } from "@/components/HelpLink";
 import { authErrorMessage } from "@/lib/authErrors";
 import { env } from "@/lib/env";
 
@@ -23,14 +24,15 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
   const hasSteam = env().AUTH_STEAM_ENABLED;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-4 p-6">
+    <main className="mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-4 p-6">
       <Link href="/" className="text-sm font-medium opacity-70 hover:opacity-100">
         ← Back to the hub
       </Link>
       <section className="tile-dark p-6">
         <h1 className="text-2xl font-bold">Sign in</h1>
         <p className="mt-1 text-sm text-card/70">
-          Your sign-in method sets your review weight. Linked forge accounts carry more trust.
+          Your sign-in method sets your review weight. Linked forge accounts carry more trust.{" "}
+          <HelpLink id="sign-in-choice" label="Which sign-in should I use?" dark />
         </p>
       </section>
 

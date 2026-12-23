@@ -96,10 +96,12 @@ export function ForkLineageTree({
   nodes,
   currentId,
   title = "Fork lineage",
+  help,
 }: {
   nodes: LineageNode[];
   currentId?: string;
   title?: string;
+  help?: React.ReactNode;
 }) {
   if (nodes.length === 0) return null;
   const childrenMap = buildChildren(nodes);
@@ -107,6 +109,7 @@ export function ForkLineageTree({
     <section aria-label={title} className="@container flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-bold tracking-wide text-ink/70 uppercase">
         <ForkIcon size={14} className="text-lineage" /> {title}
+        {help}
       </h2>
       <Branch parentId={null} childrenMap={childrenMap} currentId={currentId} depth={0} />
       <p className="text-[11px] text-ink/50">

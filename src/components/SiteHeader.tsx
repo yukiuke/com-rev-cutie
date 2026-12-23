@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { signOutAction } from "@/app/actions";
+import { HelpLink } from "@/components/HelpLink";
 import type { ViewerSession } from "@/components/providers/UserContextProvider";
 import { TIER_LABEL } from "@/lib/format";
 
@@ -21,7 +22,10 @@ export function SiteHeader({ session }: { session: ViewerSession | null }) {
           >
             @{session.username}
           </Link>
-          <span className="pill bg-ink text-card">{TIER_LABEL[session.tier]}</span>
+          <span className="flex items-center gap-1">
+            <span className="pill bg-ink text-card">{TIER_LABEL[session.tier]}</span>
+            <HelpLink id="trust-tiers" label="What do trust tiers mean?" />
+          </span>
           <form action={signOutAction}>
             <button type="submit" className="text-xs font-semibold text-ink/60 hover:text-ink">
               Sign out

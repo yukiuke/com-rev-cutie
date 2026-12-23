@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DiscoveryGrid } from "@/components/bento/DiscoveryGrid";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
 import { CurvePlot } from "@/components/charts/CurvePlot";
@@ -49,7 +50,12 @@ function ExplainerItem({
 function ScoringExplainer() {
   return (
     <section className="tile-dark flex flex-col gap-3 p-6 lg:col-span-2">
-      <h2 className="text-sm font-bold tracking-wide text-card/70 uppercase">How the signal works</h2>
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-sm font-bold tracking-wide text-card/70 uppercase">How the signal works</h2>
+        <Link href="/faq" className="text-xs font-semibold text-cta underline-offset-2 hover:underline">
+          Full FAQ
+        </Link>
+      </div>
       <ul className="flex flex-col gap-3 text-sm text-card/80">
         <ExplainerItem
           chart={

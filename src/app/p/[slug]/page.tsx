@@ -8,6 +8,7 @@ import { getViewer } from "@/lib/viewer";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
 import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "@/components/bento/Pills";
 import { TestimonialWall } from "@/components/bento/TestimonialWall";
+import { HelpLink } from "@/components/HelpLink";
 import { CheckIcon } from "@/components/icons";
 import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
@@ -56,6 +57,7 @@ export default async function ProjectPage({ params }: Params) {
           <TypePill type={project.type} dark />
           <SentimentPill badge={project.sentiment} />
           <SecurityShield sti={project.sti} size="lg" />
+          <HelpLink id="security-shield" label="What does the shield number mean?" dark />
           {project.aiAssisted && <AiTag />}
         </div>
         <div>
@@ -73,7 +75,9 @@ export default async function ProjectPage({ params }: Params) {
         </div>
         <dl className="mt-auto grid grid-cols-2 gap-4 text-sm sm:grid-cols-4">
           <div>
-            <dt className="text-card/50">Signal</dt>
+            <dt className="flex items-center gap-1.5 text-card/50">
+              Signal <HelpLink id="signal" label="What is the Signal score?" dark />
+            </dt>
             <dd className="font-mono text-2xl font-bold text-safe">{Math.round(project.signal)}</dd>
           </div>
           <div>
@@ -107,7 +111,9 @@ export default async function ProjectPage({ params }: Params) {
       <ReleasePanel releases={releases} repoUrl={project.repoUrl} hasCiBuilds={project.hasCiBuilds} />
 
       <section className="tile flex flex-col gap-2 p-5 lg:col-span-2">
-        <h2 className="mb-1 text-sm font-bold tracking-wide text-ink/70 uppercase">Weighted scores</h2>
+        <h2 className="mb-1 flex items-center gap-1.5 text-sm font-bold tracking-wide text-ink/70 uppercase">
+          Weighted scores <HelpLink id="review-weight" label="How are reviews weighted?" />
+        </h2>
         <MetricBar label="Perf" value={project.performance} />
         <MetricBar label="Orig" value={project.originality} />
         <MetricBar label="Comp" value={project.completeness} />
@@ -121,10 +127,16 @@ export default async function ProjectPage({ params }: Params) {
 
       <section className="tile p-5 lg:col-span-2">
         {lineage.length > 1 ? (
-          <ForkLineageTree nodes={lineage} currentId={project.id} />
+          <ForkLineageTree
+            nodes={lineage}
+            currentId={project.id}
+            help={<HelpLink id="fork-linking" label="How do I mark a project as a fork?" />}
+          />
         ) : (
           <>
-            <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">Fork lineage</h2>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold tracking-wide text-ink/70 uppercase">
+              Fork lineage <HelpLink id="fork-linking" label="How do I mark a project as a fork?" />
+            </h2>
             <p className="mt-2 text-sm text-ink/60">No known upstream or downstream forks.</p>
           </>
         )}

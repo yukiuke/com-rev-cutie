@@ -14,6 +14,7 @@ import {
 } from "@/lib/constants";
 import { atLeast } from "@/lib/auth/tiers";
 import { TIER_LABEL } from "@/lib/format";
+import { HelpLink } from "@/components/HelpLink";
 import { useUserContext } from "@/components/providers/UserContextProvider";
 
 interface ReleaseOption {
@@ -103,7 +104,9 @@ export function ReviewForm({ slug, releases }: { slug: string; releases: Release
       }}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">Write a review</h2>
+        <h2 className="flex items-center gap-1.5 text-sm font-bold tracking-wide text-ink/70 uppercase">
+          Write a review <HelpLink id="write-review" label="How do I write a review?" />
+        </h2>
         <span className="pill bg-ink text-card">Reviewing as {TIER_LABEL[session.tier]}</span>
       </div>
 
