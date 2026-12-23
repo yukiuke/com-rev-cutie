@@ -213,6 +213,7 @@ export const reviews = pgTable(
   (t) => [
     unique("reviews_release_user_unique").on(t.releaseId, t.userId),
     index("idx_reviews_project_os").on(t.projectId, t.os),
+    index("idx_reviews_created_at").on(t.createdAt),
     check("reviews_performance_range", sql`${t.performanceScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_originality_range", sql`${t.originalityScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_completeness_range", sql`${t.completenessScore} BETWEEN 1.0 AND 5.0`),

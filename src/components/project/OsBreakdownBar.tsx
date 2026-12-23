@@ -4,8 +4,7 @@ import type { OsBreakdown, TargetOs } from "@db/schema";
 import { osShort } from "@/lib/format";
 import { useUserContext } from "@/components/providers/UserContextProvider";
 import { orderOsBreakdown } from "@/components/bento/ProjectBentoCard";
-
-const SEGMENT_SHADES = ["bg-ink", "bg-cta", "bg-lineage", "bg-ink/40", "bg-cta/50"];
+import { osShade, OsShareBar } from "@/components/charts/OsShareBar";
 
 export function OsBreakdownBar({ breakdown }: { breakdown: OsBreakdown }) {
   const { os } = useUserContext();
@@ -19,21 +18,12 @@ export function OsBreakdownBar({ breakdown }: { breakdown: OsBreakdown }) {
         <p className="text-sm text-ink/60">No OS-tagged reviews yet.</p>
       ) : (
         <>
-          <div className="flex h-3 overflow-hidden rounded-full bg-ink/10" role="img" aria-label="Share of reviews by OS">
-            {entries.map(([o, v], i) => (
-              <span
-                key={o}
-                className={SEGMENT_SHADES[i % SEGMENT_SHADES.length]}
-                style={{ width: `${(v.count / total) * 100}%` }}
-                title={`${osShort(o)}: ${v.count} reviews`}
-              />
-            ))}
-          </div>
+          <OsShareBar entries={entries} />
           <ul className="flex flex-col gap-1.5">
             {entries.map(([o, v], i) => (
               <li key={o} className="flex items-center justify-between gap-2 text-sm">
                 <span className="flex items-center gap-2">
-                  <span aria-hidden className={`size-2.5 rounded-full ${SEGMENT_SHADES[i % SEGMENT_SHADES.length]}`} />
+                  <span aria-hidden className={`size-2.5 rounded-full ${osShade(i)}`} />
                   <span className={o === os ? "font-bold" : ""}>{osShort(o as TargetOs)}</span>
                   {o === os && <span className="pill bg-cta/30 text-ink">Your OS</span>}
                 </span>

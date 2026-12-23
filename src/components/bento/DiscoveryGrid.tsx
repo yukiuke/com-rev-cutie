@@ -2,8 +2,10 @@
 
 import { useEffect, useId, useState } from "react";
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
-import type { ProjectCard } from "@/lib/queries";
+import type { ProjectType } from "@db/schema";
+import type { EcosystemPulse as Pulse, ProjectCard } from "@/lib/queries";
 import { CommandSearchBar, EMPTY_SEARCH, isEmptySearch, type SearchState } from "./CommandSearchBar";
+import { EcosystemPulse } from "./EcosystemPulse";
 import { ProjectBentoCard } from "./ProjectBentoCard";
 
 function toParams(s: SearchState): string {
@@ -51,15 +53,21 @@ export function useProjectSearch(initial: ProjectCard[]) {
 export function DiscoveryGrid({
   initial,
   header,
-  aside,
+  pulse,
 }: {
   initial: ProjectCard[];
   header: React.ReactNode;
-  aside?: React.ReactNode;
+  pulse: Pulse;
 }) {
   const resultsId = useId();
   const { search, setSearch, results, status } = useProjectSearch(initial);
   const filtering = !isEmptySearch(search);
+
+  const selectType = (type: ProjectType) => {
+    setSearch({ ...EMPTY_SEARCH, types: [type] });
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById(resultsId)?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  };
 
   return (
     <LazyMotion features={domAnimation} strict>
@@ -70,7 +78,7 @@ export function DiscoveryGrid({
         </div>
       </section>
 
-      {aside}
+      <EcosystemPulse pulse={pulse} onSelectType={selectType} />
 
       <section id={resultsId} aria-live="polite" aria-busy={status === "loading"} className="lg:col-span-6">
         <div className="mb-3 flex items-baseline justify-between px-1">

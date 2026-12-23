@@ -6,7 +6,78 @@ import type { ProjectCard } from "@/lib/queries";
 import { osShort, tagLabel } from "@/lib/format";
 import { useUserContext } from "@/components/providers/UserContextProvider";
 import { ForkIcon } from "@/components/icons";
-import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "./Pills";
+import {
+  securityGate,
+  signalBreakdown,
+  slopDampener,
+  type DimensionScores,
+} from "@/lib/scoring/bayesian";
+import { SegmentedBar, type Segment } from "@/components/charts/SegmentedBar";
+import { osShade, OsShareBar } from "@/components/charts/OsShareBar";
+import { AiTag, SecurityShield, SentimentPill, TypePill } from "./Pills";
+
+const DIMENSIONS: { key: keyof DimensionScores; label: string; shade: string }[] = [
+  { key: "performance", label: "Perf", shade: "bg-ink" },
+  { key: "originality", label: "Orig", shade: "bg-ink/60" },
+  { key: "completeness", label: "Comp", shade: "bg-cta" },
+  { key: "setupEase", label: "Setup", shade: "bg-cta/50" },
+];
+
+const PENALTY_HATCH =
+  "bg-[repeating-linear-gradient(135deg,var(--color-lineage)_0_3px,color-mix(in_srgb,var(--color-lineage)_35%,transparent)_3px_6px)]";
+
+function penaltyReason(p: ProjectCard): string {
+  const gated = securityGate(p.sti) < 1;
+  const slop = slopDampener(p.originality) < 1;
+  if (gated && slop) return "security gate and low-originality penalty";
+  return gated ? "security gate" : "low-originality penalty";
+}
+
+function SignalComposition({ project }: { project: ProjectCard }) {
+  const { contributions, lost } = signalBreakdown(project, project.sti);
+  const computed = DIMENSIONS.reduce((s, d) => s + contributions[d.key], 0);
+  // Stored signal is authoritative; rescale so segments add up to it exactly.
+  const scale = computed > 0 ? project.signal / computed : 0;
+  const segments: Segment[] = DIMENSIONS.map((d) => ({
+    key: d.key,
+    value: contributions[d.key] * scale,
+    className: d.shade,
+    label: `${d.label}: ${(contributions[d.key] * scale).toFixed(1)} pts`,
+  }));
+  if (lost >= 0.5) {
+    segments.push({
+      key: "lost",
+      value: lost,
+      className: PENALTY_HATCH,
+      label: `${lost.toFixed(1)} pts lost to ${penaltyReason(project)}`,
+    });
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <SegmentedBar
+        segments={segments}
+        max={100}
+        className="h-2"
+        label={`Signal ${Math.round(project.signal)} of 100: ${segments.map((s) => s.label).join(", ")}`}
+      />
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-[11px]">
+        {DIMENSIONS.map((d) => (
+          <div key={d.key} className="flex items-center gap-1">
+            <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${d.shade}`} />
+            <dt className="text-ink/60">{d.label}</dt>
+            <dd className="ml-auto font-mono font-semibold tabular-nums">{project[d.key].toFixed(1)}</dd>
+          </div>
+        ))}
+      </dl>
+      {lost >= 0.5 && (
+        <p className="flex items-center gap-1 text-[11px] text-ink/60">
+          <span aria-hidden className={`h-1.5 w-3 rounded-full ${PENALTY_HATCH}`} />−{Math.round(lost)} pts from{" "}
+          {penaltyReason(project)}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function orderOsBreakdown(
   breakdown: ProjectCard["osBreakdown"],
@@ -68,23 +139,19 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
       <div className="absolute -inset-x-px top-full grid grid-rows-[0fr] transition-[grid-template-rows] duration-300 ease-out group-hover:grid-rows-[1fr] group-focus-visible:grid-rows-[1fr] motion-reduce:transition-none">
         <div className="min-h-0 overflow-hidden">
           <div className="rounded-b-tile border border-t-0 border-ink/8 bg-card px-5 pt-3 pb-5">
-            <div className="flex flex-col gap-1.5">
-              <MetricBar label="Perf" value={project.performance} />
-              <MetricBar label="Orig" value={project.originality} />
-              <MetricBar label="Comp" value={project.completeness} />
-              <MetricBar label="Setup" value={project.setupEase} />
-            </div>
+            <SignalComposition project={project} />
             {osEntries.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1">
-                {osEntries.map(([o, v]) => (
-                  <span
-                    key={o}
-                    className={`pill ${o === os ? "bg-ink text-card" : "bg-ink/5 text-ink/80"}`}
-                  >
-                    {osShort(o)} <span className="font-mono">{v.avg.toFixed(1)}</span>
-                    <span className="opacity-60">({v.count})</span>
-                  </span>
-                ))}
+              <div className="mt-3 flex flex-col gap-1.5">
+                <OsShareBar entries={osEntries} className="h-1.5" />
+                <p className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-ink/70">
+                  {osEntries.map(([o, v], i) => (
+                    <span key={o} className={`flex items-center gap-1 ${o === os ? "font-bold text-ink" : ""}`}>
+                      <span aria-hidden className={`size-1.5 rounded-full ${osShade(i)}`} />
+                      {osShort(o)} <span className="font-mono tabular-nums">{v.avg.toFixed(1)}</span>
+                      <span className="opacity-60">({v.count})</span>
+                    </span>
+                  ))}
+                </p>
               </div>
             )}
             {project.topTags.length > 0 && (

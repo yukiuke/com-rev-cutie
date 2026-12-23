@@ -41,11 +41,38 @@ export function slopDampener(originality: number): number {
   return originality < LOW_ORIGINALITY_THRESHOLD ? 0.65 : 1.0;
 }
 
+export const SIGNAL_WEIGHTS: Readonly<DimensionScores> = {
+  performance: 0.35,
+  originality: 0.3,
+  completeness: 0.25,
+  setupEase: 0.1,
+};
+
+const DIMENSIONS = Object.keys(SIGNAL_WEIGHTS) as (keyof DimensionScores)[];
+
 /** Signal = (0.35 P + 0.30 O + 0.25 C + 0.10 S) * 20 * M_security * M_slop */
 export function compositeSignalScore(s: DimensionScores, sti: number): number {
-  const blended =
-    0.35 * s.performance + 0.3 * s.originality + 0.25 * s.completeness + 0.1 * s.setupEase;
+  const blended = DIMENSIONS.reduce((sum, d) => sum + SIGNAL_WEIGHTS[d] * s[d], 0);
   return blended * 20 * securityGate(sti) * slopDampener(s.originality);
+}
+
+export interface SignalBreakdown {
+  contributions: DimensionScores;
+  /** Points removed by the security gate and low-originality dampener. */
+  lost: number;
+}
+
+/** Per-dimension share of the composite signal; contributions sum to compositeSignalScore. */
+export function signalBreakdown(s: DimensionScores, sti: number): SignalBreakdown {
+  const multiplier = securityGate(sti) * slopDampener(s.originality);
+  const contributions = {} as DimensionScores;
+  let raw = 0;
+  for (const d of DIMENSIONS) {
+    const points = SIGNAL_WEIGHTS[d] * s[d] * 20;
+    raw += points;
+    contributions[d] = points * multiplier;
+  }
+  return { contributions, lost: raw * (1 - multiplier) };
 }
 
 export function sentimentBadge(signal: number, totalReviews: number): string {

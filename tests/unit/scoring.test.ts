@@ -13,6 +13,8 @@ import {
   PRIOR_MEAN,
   securityGate,
   sentimentBadge,
+  SIGNAL_WEIGHTS,
+  signalBreakdown,
   slopDampener,
 } from "@/lib/scoring/bayesian";
 import {
@@ -156,6 +158,27 @@ describe("composite signal score", () => {
     expect(sentimentBadge(90, 3)).toBe("Overwhelmingly Positive");
     expect(sentimentBadge(50, 3)).toBe("Mixed");
     expect(sentimentBadge(5, 3)).toBe("Overwhelmingly Negative");
+  });
+});
+
+describe("signal breakdown", () => {
+  const dims = { performance: 4.1, originality: 3.9, completeness: 3.7, setupEase: 3.7 };
+  const sum = (b: ReturnType<typeof signalBreakdown>) =>
+    Object.values(b.contributions).reduce((s, v) => s + v, 0);
+
+  it("weights each dimension and sums to the composite score", () => {
+    const b = signalBreakdown(dims, 90);
+    expect(b.contributions.performance).toBeCloseTo(SIGNAL_WEIGHTS.performance * 4.1 * 20);
+    expect(b.lost).toBe(0);
+    expect(sum(b)).toBeCloseTo(compositeSignalScore(dims, 90));
+  });
+
+  it("reports points lost to the security gate and slop dampener", () => {
+    const sloppy = { ...dims, originality: 2.0 };
+    const b = signalBreakdown(sloppy, 10);
+    const raw = (0.35 * 4.1 + 0.3 * 2.0 + 0.25 * 3.7 + 0.1 * 3.7) * 20;
+    expect(sum(b)).toBeCloseTo(compositeSignalScore(sloppy, 10));
+    expect(sum(b) + b.lost).toBeCloseTo(raw);
   });
 });
 

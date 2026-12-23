@@ -31,21 +31,32 @@ function NodeRow({ node, currentId }: { node: LineageNode; currentId?: string })
         </span>
         <span className="truncate text-sm font-semibold">{node.name}</span>
         {node.aiAssisted && (
-          <span className="pill bg-lineage px-1.5 text-ink" title="AI-assisted">
+          <span className="pill shrink-0 bg-lineage px-1.5 text-ink" title="AI-assisted">
             <SparkIcon size={10} />
           </span>
         )}
         {lowOrig && (
-          <span className="pill bg-lineage px-1.5 text-ink" title="Low originality: dampened in rankings">
+          <span
+            className="pill shrink-0 bg-lineage px-1.5 whitespace-nowrap text-ink"
+            title="Low originality: dampened in rankings"
+          >
             Low orig
           </span>
         )}
       </span>
-      <span
-        className={`font-mono text-xs font-bold tabular-nums ${isCurrent ? "text-safe" : "text-ink/70"}`}
-        title="Composite Signal Score"
-      >
-        {Math.round(node.signal)}
+      <span className="flex shrink-0 items-center gap-2" title="Composite Signal Score">
+        <span
+          aria-hidden
+          className={`hidden h-1.5 w-16 overflow-hidden rounded-full @md:block ${isCurrent ? "bg-card/15" : "bg-ink/10"}`}
+        >
+          <span
+            className={`block h-full rounded-full ${isCurrent ? "bg-safe" : lowOrig ? "bg-lineage" : "bg-cta"}`}
+            style={{ width: `${Math.max(0, Math.min(100, node.signal))}%` }}
+          />
+        </span>
+        <span className={`w-6 text-right font-mono text-xs font-bold tabular-nums ${isCurrent ? "text-safe" : "text-ink/70"}`}>
+          {Math.round(node.signal)}
+        </span>
       </span>
     </Link>
   );
@@ -93,7 +104,7 @@ export function ForkLineageTree({
   if (nodes.length === 0) return null;
   const childrenMap = buildChildren(nodes);
   return (
-    <section aria-label={title} className="flex flex-col gap-3">
+    <section aria-label={title} className="@container flex flex-col gap-3">
       <h2 className="flex items-center gap-2 text-sm font-bold tracking-wide text-ink/70 uppercase">
         <ForkIcon size={14} className="text-lineage" /> {title}
       </h2>

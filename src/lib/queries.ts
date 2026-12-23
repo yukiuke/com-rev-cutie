@@ -4,8 +4,10 @@ import {
   projectReleases,
   projects,
   projectScoreSummaries,
+  projectType,
   reviews,
   users,
+  verificationTier,
   type OsBreakdown,
   type ProjectType,
   type TargetOs,
@@ -110,10 +112,73 @@ export interface EcosystemPulse {
   avgTrustIndex: number;
   reviewsThisWeek: number;
   forks: number;
+  /** Project counts per Security Trust Index decile: [0-10), [10-20), ..., [90-100]. */
+  trustHistogram: number[];
+  /** Reviews per UTC day, oldest first, ending today. */
+  reviewsDaily: number[];
+  tierCounts: Record<VerificationTier, number>;
+  typeCounts: Record<ProjectType, { total: number; forks: number }>;
+}
+
+export const TRUST_BUCKETS = 10;
+export const REVIEW_SPARK_DAYS = 30;
+
+async function getPulseDistributions() {
+  const [histogram, daily, tiers, types] = await Promise.all([
+    db().execute<{ bucket: number; n: number }>(sql`
+      SELECT LEAST(width_bucket(${projectScoreSummaries.securityTrustIndex}, 0, 100, ${TRUST_BUCKETS}), ${TRUST_BUCKETS})::int AS bucket,
+             COUNT(*)::int AS n
+      FROM ${projectScoreSummaries}
+      GROUP BY 1
+    `),
+    db().execute<{ n: number }>(sql`
+      SELECT COUNT(r.id)::int AS n
+      FROM generate_series(
+        date_trunc('day', NOW() AT TIME ZONE 'UTC') - make_interval(days => ${REVIEW_SPARK_DAYS - 1}),
+        date_trunc('day', NOW() AT TIME ZONE 'UTC'),
+        INTERVAL '1 day'
+      ) AS d(day)
+      LEFT JOIN ${reviews} r
+        ON r.created_at >= d.day AT TIME ZONE 'UTC'
+       AND r.created_at < (d.day + INTERVAL '1 day') AT TIME ZONE 'UTC'
+      GROUP BY d.day
+      ORDER BY d.day
+    `),
+    db()
+      .select({ tier: users.tier, n: sql<number>`COUNT(*)::int` })
+      .from(users)
+      .groupBy(users.tier),
+    db()
+      .select({
+        type: projects.type,
+        total: sql<number>`COUNT(*)::int`,
+        forks: sql<number>`(COUNT(*) FILTER (WHERE ${projects.parentProjectId} IS NOT NULL))::int`,
+      })
+      .from(projects)
+      .groupBy(projects.type),
+  ]);
+
+  const trustHistogram = Array.from({ length: TRUST_BUCKETS }, () => 0);
+  for (const { bucket, n } of histogram) {
+    const i = Math.min(TRUST_BUCKETS, Math.max(1, bucket)) - 1;
+    trustHistogram[i] = (trustHistogram[i] ?? 0) + n;
+  }
+  const tierCounts = Object.fromEntries(verificationTier.enumValues.map((t) => [t, 0])) as Record<
+    VerificationTier,
+    number
+  >;
+  for (const { tier, n } of tiers) tierCounts[tier] = n;
+  const typeCounts = Object.fromEntries(
+    projectType.enumValues.map((t) => [t, { total: 0, forks: 0 }]),
+  ) as EcosystemPulse["typeCounts"];
+  for (const { type, total, forks } of types) typeCounts[type] = { total, forks };
+
+  return { trustHistogram, reviewsDaily: daily.map((r) => r.n), tierCounts, typeCounts };
 }
 
 export async function getEcosystemPulse(): Promise<EcosystemPulse> {
-  const [row] = await db().execute<{
+  const [[row], distributions] = await Promise.all([
+    db().execute<{
     projects: number;
     reviews: number;
     verified_developers: number;
@@ -128,7 +193,9 @@ export async function getEcosystemPulse(): Promise<EcosystemPulse> {
       (SELECT AVG(${projectScoreSummaries.securityTrustIndex})::float FROM ${projectScoreSummaries}) AS avg_trust_index,
       (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days') AS reviews_this_week,
       (SELECT COUNT(*)::int FROM ${projects} WHERE ${projects.parentProjectId} IS NOT NULL) AS forks
-  `);
+  `),
+    getPulseDistributions(),
+  ]);
   return {
     projects: row?.projects ?? 0,
     reviews: row?.reviews ?? 0,
@@ -136,6 +203,7 @@ export async function getEcosystemPulse(): Promise<EcosystemPulse> {
     avgTrustIndex: Math.round(row?.avg_trust_index ?? 0),
     reviewsThisWeek: row?.reviews_this_week ?? 0,
     forks: row?.forks ?? 0,
+    ...distributions,
   };
 }
 

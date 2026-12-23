@@ -1,7 +1,9 @@
 import { DiscoveryGrid } from "@/components/bento/DiscoveryGrid";
-import { EcosystemPulse } from "@/components/bento/EcosystemPulse";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
+import { CurvePlot } from "@/components/charts/CurvePlot";
 import { getEcosystemPulse, getFeaturedLineage, searchProjects } from "@/lib/queries";
+import { securityGate } from "@/lib/scoring/bayesian";
+import { ACCOUNT_AGE_RAMP_DAYS, accountAgeFactor, versionDecay } from "@/lib/scoring/weights";
 
 export const dynamic = "force-dynamic";
 
@@ -24,23 +26,76 @@ function Hero() {
   );
 }
 
+function ExplainerItem({
+  chart,
+  caption,
+  children,
+}: {
+  chart: React.ReactNode;
+  caption: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <li className="grid grid-cols-[1fr_5.5rem] items-center gap-3">
+      <span>{children}</span>
+      <figure className="flex flex-col gap-0.5">
+        {chart}
+        <figcaption className="text-center font-mono text-[9px] whitespace-nowrap text-card/50">{caption}</figcaption>
+      </figure>
+    </li>
+  );
+}
+
 function ScoringExplainer() {
   return (
     <section className="tile-dark flex flex-col gap-3 p-6 lg:col-span-2">
       <h2 className="text-sm font-bold tracking-wide text-card/70 uppercase">How the signal works</h2>
-      <ul className="flex flex-col gap-2 text-sm text-card/80">
-        <li>
+      <ul className="flex flex-col gap-3 text-sm text-card/80">
+        <ExplainerItem
+          chart={
+            <CurvePlot
+              f={accountAgeFactor}
+              domain={[0, 240]}
+              range={[0, 1]}
+              markers={[ACCOUNT_AGE_RAMP_DAYS]}
+              label={`Account age factor rises from 0.5 to 1.0 over ${ACCOUNT_AGE_RAMP_DAYS} days`}
+            />
+          }
+          caption="age 0–240d"
+        >
           <span className="font-semibold text-safe">Tiered trust.</span> GitHub/GitLab developers weigh 1.6x,
           community 1.0x, unverified 0.4x. New accounts ramp up over 180 days.
-        </li>
-        <li>
+        </ExplainerItem>
+        <ExplainerItem
+          chart={
+            <CurvePlot
+              f={versionDecay}
+              domain={[0, 6]}
+              range={[0, 1]}
+              label="Review weight decays exponentially with each newer release, to about 12% after six"
+            />
+          }
+          caption="releases 0–6"
+        >
           <span className="font-semibold text-safe">Version decay.</span> Reviews of older releases fade by
           e<sup>-0.35</sup> per newer release.
-        </li>
-        <li>
+        </ExplainerItem>
+        <ExplainerItem
+          chart={
+            <CurvePlot
+              f={securityGate}
+              domain={[0, 100]}
+              range={[0, 1]}
+              markers={[30, 60]}
+              samples={400}
+              label="Security gate multiplier: 0.1x below trust index 30, 0.5x from 30 to 60, 1.0x at 60 and above"
+            />
+          }
+          caption="trust 0–100"
+        >
           <span className="font-semibold text-safe">Security gate.</span> Low trust index multiplies the
           signal down to 0.1x. Verified threats reset when a fixed release ships.
-        </li>
+        </ExplainerItem>
         <li>
           <span className="font-semibold text-safe">Anti-slop.</span> Forks rated below 2.5 originality are
           dampened so upstream work ranks first.
@@ -59,7 +114,7 @@ export default async function Home() {
 
   return (
     <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 py-6 sm:px-6 lg:grid-cols-6">
-      <DiscoveryGrid initial={initial} header={<Hero />} aside={<EcosystemPulse pulse={pulse} />} />
+      <DiscoveryGrid initial={initial} header={<Hero />} pulse={pulse} />
       {lineage.length > 0 && (
         <div className="tile p-6 lg:col-span-4">
           <ForkLineageTree nodes={lineage} title="Featured fork lineage" />
