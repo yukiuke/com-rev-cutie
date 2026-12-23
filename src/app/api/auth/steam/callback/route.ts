@@ -15,8 +15,13 @@ export async function GET(req: NextRequest) {
 
   const base = appBaseUrl(req);
   const secure = base.startsWith("https:");
+  const currentUserId = (await auth().catch(() => null))?.user?.id ?? null;
+  // Signed-in users arrive here from Linked accounts, so send them back there.
+  const returnPath = currentUserId ? "/settings/accounts" : "/";
+  const errorPath = currentUserId ? "/settings/accounts" : "/signin";
+
   const fail = (code: "steam" | "steam_linked" = "steam") => {
-    const res = NextResponse.redirect(new URL(`/signin?error=${code}`, base), 303);
+    const res = NextResponse.redirect(new URL(`${errorPath}?error=${code}`, base), 303);
     res.cookies.delete({ name: STEAM_STATE_COOKIE, path: "/api/auth/steam" });
     return res;
   };
@@ -28,16 +33,15 @@ export async function GET(req: NextRequest) {
   if (!parsed.success) return fail();
 
   try {
-    const session = await auth();
     const result = await completeSteamSignIn(db(), redis(), {
       params: parsed.data,
       stateCookie: req.cookies.get(STEAM_STATE_COOKIE)?.value,
       baseUrl: base,
-      currentUserId: session?.user?.id ?? null,
+      currentUserId,
       steamApiKey: e.STEAM_WEB_API_KEY,
     });
 
-    const res = NextResponse.redirect(new URL("/", base), 303);
+    const res = NextResponse.redirect(new URL(returnPath, base), 303);
     const cookie = sessionCookie(result.token, result.expires, secure);
     res.cookies.set(cookie.name, cookie.value, cookie.options);
     res.cookies.delete({ name: STEAM_STATE_COOKIE, path: "/api/auth/steam" });

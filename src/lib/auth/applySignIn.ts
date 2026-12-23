@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { and, eq, ne } from "drizzle-orm";
-import { projects, users } from "@db/schema";
+import { accounts, projects, users } from "@db/schema";
 import type { Database } from "@/lib/db";
 import {
   maxTier,
@@ -81,4 +81,17 @@ export async function applySignIn(
   }
 
   await db.update(users).set(patch).where(eq(users.id, userId));
+
+  if (signals?.login) {
+    await db
+      .update(accounts)
+      .set({ login: signals.login })
+      .where(
+        and(
+          eq(accounts.userId, userId),
+          eq(accounts.provider, signals.provider),
+          eq(accounts.providerAccountId, signals.providerId),
+        ),
+      );
+  }
 }

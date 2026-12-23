@@ -1,5 +1,6 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import {
+  accounts,
   projectReleases,
   projects,
   projectScoreSummaries,
@@ -9,7 +10,7 @@ import {
   type VerificationTier,
 } from "@db/schema";
 import type { Database } from "@/lib/db";
-import { atLeast, maxTier, type OAuthProvider } from "@/lib/auth/tiering";
+import { atLeast, maxTier } from "@/lib/auth/tiering";
 import { enqueueRecalculate, enqueueTelemetrySync } from "@/lib/queue/client";
 import { rateLimit, type RateLimitAction } from "@/lib/rateLimit";
 import { parseRepoUrl } from "@/lib/repoUrl";
@@ -31,12 +32,29 @@ export class MutationError extends Error {
   }
 }
 
+export type ForgeProvider = "github" | "gitlab";
+export const FORGE_PROVIDERS: readonly ForgeProvider[] = ["github", "gitlab"];
+
 export interface Actor {
   id: string;
   username: string;
   tier: VerificationTier;
   oauthProvider: string | null;
   accountCreatedAt: Date;
+  /** Logins of linked forge accounts, the only basis for repo ownership. */
+  forgeLogins: Partial<Record<ForgeProvider, string>>;
+}
+
+export async function loadForgeLogins(db: Database, userId: string): Promise<Actor["forgeLogins"]> {
+  const rows = await db
+    .select({ provider: accounts.provider, login: accounts.login })
+    .from(accounts)
+    .where(
+      and(eq(accounts.userId, userId), inArray(accounts.provider, [...FORGE_PROVIDERS]), isNotNull(accounts.login)),
+    );
+  const logins: Actor["forgeLogins"] = {};
+  for (const r of rows) logins[r.provider as ForgeProvider] = r.login!;
+  return logins;
 }
 
 export async function loadActor(db: Database, userId: string): Promise<Actor | null> {
@@ -48,6 +66,7 @@ export async function loadActor(db: Database, userId: string): Promise<Actor | n
     tier: u.tier,
     oauthProvider: u.oauthProvider,
     accountCreatedAt: u.oauthAccountCreatedAt ?? u.createdAt,
+    forgeLogins: await loadForgeLogins(db, u.id),
   };
 }
 
@@ -74,21 +93,23 @@ function requireTier(actor: Actor, min: VerificationTier, what: string) {
 const changed = (hooks: MutationHooks, projectId: string) =>
   (hooks.onProjectChanged ?? enqueueRecalculate)(projectId);
 
-const PROVIDER_FOR_HOST: Record<string, OAuthProvider | undefined> = {
+const PROVIDER_FOR_HOST: Record<string, ForgeProvider | undefined> = {
   "github.com": "github",
   "gitlab.com": "gitlab",
 };
 
-/** Maintainer ownership: the actor's linked forge login matches the repo owner. */
-export function actorOwnsRepo(actor: Pick<Actor, "username" | "oauthProvider">, repoUrl: string): boolean {
+/** Forge account (provider + login) that proves ownership of `repoUrl`, if any. */
+export function repoOwnerAccount(repoUrl: string): { provider: ForgeProvider; owner: string } | null {
   const ref = parseRepoUrl(repoUrl);
-  if (!ref) return false;
-  const provider = PROVIDER_FOR_HOST[ref.host];
-  return (
-    provider !== undefined &&
-    actor.oauthProvider === provider &&
-    ref.owner.split("/")[0]!.toLowerCase() === actor.username.toLowerCase()
-  );
+  const provider = ref ? PROVIDER_FOR_HOST[ref.host] : undefined;
+  return ref && provider ? { provider, owner: ref.owner.split("/")[0]!.toLowerCase() } : null;
+}
+
+/** Maintainer ownership: a linked account on the repo's forge has the repo owner's login. */
+export function actorOwnsRepo(actor: Pick<Actor, "forgeLogins">, repoUrl: string): boolean {
+  const owner = repoOwnerAccount(repoUrl);
+  const login = owner ? actor.forgeLogins[owner.provider] : undefined;
+  return !!login && login.toLowerCase() === owner!.owner;
 }
 
 export async function createProject(

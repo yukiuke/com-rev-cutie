@@ -58,7 +58,7 @@ export const { handlers, auth, signIn, signOut } = NextAuth((): NextAuthConfig =
     session: { strategy: "database", maxAge: SESSION_MAX_AGE_S },
     secret: env().AUTH_SECRET,
     trustHost: true,
-    pages: { signIn: "/signin" },
+    pages: { signIn: "/signin", error: "/signin" },
     callbacks: {
       session({ session, user }) {
         const u = user as typeof user & { tier: VerificationTier; username: string };

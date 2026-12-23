@@ -101,6 +101,15 @@ podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
 
 To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`. Steam needs no registration: set `AUTH_STEAM_ENABLED=true` in `.env` and restart the dev server. Steam accepts `localhost` as the return address.
 
+### Linked accounts
+
+Click your `@username` in the header to open **Linked accounts** (`/settings/accounts`). From there you can connect more providers to the same account, or disconnect them. Two things can't be disconnected:
+
+- your last remaining sign-in method. A verified email counts only when email sign-in is configured;
+- the GitHub or GitLab account that proves you own a project you maintain.
+
+In the seed data, maintainers have forge logins like `sample-decomp-dolphin`, and their projects' repos live under those logins, e.g. `github.com/sample-decomp-dolphin/melee-decomp`. That shows the display username and the forge login are separate things.
+
 ### Trust tiers
 
 Tiers are assigned on every sign-in and only ever go up, never down.
@@ -110,7 +119,9 @@ Tiers are assigned on every sign-in and only ever go up, never down.
 | `tier_0_unverified` | Email magic link only | Write reviews | 0.4 |
 | `tier_1_community` | Discord, Steam, or GitHub/GitLab with no public repos | Above, plus submit projects and file security reports | 1.0 |
 | `tier_2_developer` | GitHub or GitLab account with at least one public repo | Above, plus link fork lineage | 1.6 (2.0 for originality and security) |
-| `tier_3_maintainer` | Submitting a project whose repo owner matches your linked forge login | Above, plus publish releases for your own projects | 1.6 (2.0), but **0** on your own projects |
+| `tier_3_maintainer` | Submitting a project whose repo owner matches the login of a GitHub or GitLab account linked to you, on the same host as the repo | Above, plus publish releases for your own projects | 1.6 (2.0), but **0** on your own projects |
+
+**Becoming a maintainer requires a linked GitHub or GitLab account.** Ownership is checked against the login stored for that linked account, never against your display username, and it doesn't matter which provider you signed in with first. A Steam, Discord, or email user can link GitHub later from Linked accounts and then claim their repos. Repos owned by an organization, rather than your personal login, can't be claimed yet.
 
 Maintainers can't file security reports against their own projects. Their reviews of their own projects are shown as "Maintainer notes" and carry zero weight. Each user gets one review per release.
 
@@ -182,11 +193,11 @@ An OAuth provider is enabled only when **both** its ID and secret are set. Their
 
 | Provider | Variables | Where to create credentials | Callback path | Scopes | Profile data used |
 | --- | --- | --- | --- | --- | --- |
-| GitHub | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | GitHub → Settings → Developer settings → OAuth Apps | `/api/auth/callback/github` | Defaults (`read:user`, `user:email`) | Numeric ID, `login` (becomes your username and proves repo ownership), account `created_at`, `public_repos` count |
+| GitHub | `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET` | GitHub → Settings → Developer settings → OAuth Apps | `/api/auth/callback/github` | Defaults (`read:user`, `user:email`) | Numeric ID, `login` (stored on the linked account to prove repo ownership; also suggested as your username), account `created_at`, `public_repos` count |
 | GitLab | `AUTH_GITLAB_ID`, `AUTH_GITLAB_SECRET` | gitlab.com → Preferences → Applications | `/api/auth/callback/gitlab` | `read_user read_api` (both required) | Numeric ID, `username`, account `created_at`, plus the public project count from the GitLab API |
 | Discord | `AUTH_DISCORD_ID`, `AUTH_DISCORD_SECRET` | Discord Developer Portal → Applications → OAuth2 | `/api/auth/callback/discord` | Defaults (`identify`, `email`) | Snowflake ID (account age is derived from it), `username` |
 | Email | `EMAIL_SERVER`, `EMAIL_FROM` | Any SMTP provider | `/api/auth/callback/nodemailer` | — | Email address only |
-| Steam | `AUTH_STEAM_ENABLED=true`, optional `STEAM_WEB_API_KEY` | No app registration needed; the optional key comes from steamcommunity.com/dev/apikey | `/api/auth/steam/callback` | — (OpenID 2.0) | SteamID64. With the API key and a public profile: `personaname` (becomes your username) and `timecreated` (account age) |
+| Steam | `AUTH_STEAM_ENABLED=true`, optional `STEAM_WEB_API_KEY` | No app registration needed; the optional key comes from steamcommunity.com/dev/apikey | `/api/auth/steam/callback` | — (OpenID 2.0) | SteamID64. With the API key: your custom profile URL handle, or failing that `personaname`, as your username; `timecreated` (account age) on public profiles |
 
 Notes on providers:
 
@@ -194,7 +205,8 @@ Notes on providers:
 - **GitLab:** only gitlab.com is supported. Self-hosted GitLab instances aren't.
 - **Codeberg:** accepted as a repository host, but there's no Codeberg sign-in yet, so Codeberg-hosted projects can't be maintainer-verified.
 - **Steam:** Steam only offers OpenID 2.0, which Auth.js v5 doesn't implement, so it's handled by two custom routes (`src/app/api/auth/steam/`). They verify the assertion with Steam, then write the same `users`, `accounts`, and `sessions` rows Auth.js would, so sessions and sign-out work the same as for other providers. Steam accounts get the Community tier. Signing in with Steam while already signed in links Steam to your current account; a Steam account already linked to someone else is refused. Private profiles yield no display name or account age, even with the API key. The callback uses `AUTH_URL` as the site origin, so set it correctly in production.
-- **Linked accounts:** the first OAuth provider you sign in with becomes the anchor for your account age. Later providers can still raise your tier.
+- **Usernames are cosmetic.** Your username is taken from the first provider login that offers one, and it's unique on this site, but nothing security-related depends on it. Each linked account stores its own provider login (`accounts.login`), refreshed on every sign-in so forge renames are picked up. Repo ownership is checked against those stored logins.
+- **Linked accounts:** connect or disconnect providers from `/settings/accounts`. Signing in with a new provider while already signed in links it to your current account; an account already linked to someone else is refused. The first OAuth provider you sign in with becomes the anchor for your account age. Later providers can still raise your tier, and disconnecting a provider never lowers it.
 
 ### Worker telemetry (optional)
 

@@ -15,12 +15,15 @@ let nonceSeq = 0;
 const newSteamId = () => `7656119${String(randomInt(0, 1e10)).padStart(10, "0")}`;
 const newNonce = () => `2026-12-22T19:59:00Z${run}-${++nonceSeq}`;
 
-function steamStub(opts: { valid?: boolean; personaName?: string } = {}): FetchLike {
+function steamStub(opts: { valid?: boolean; personaName?: string; customUrl?: string } = {}): FetchLike {
   return async (url) => {
     if (url === STEAM_OPENID_ENDPOINT) return new Response(`is_valid:${opts.valid ?? true}\n`);
     const steamid = new URL(url).searchParams.get("steamids");
+    const profileurl = opts.customUrl
+      ? `https://steamcommunity.com/id/${opts.customUrl}/`
+      : `https://steamcommunity.com/profiles/${steamid}/`;
     return Response.json({
-      response: { players: [{ steamid, personaname: opts.personaName, timecreated: 1263407589 }] },
+      response: { players: [{ steamid, personaname: opts.personaName, timecreated: 1263407589, profileurl }] },
     });
   };
 }
@@ -137,5 +140,17 @@ describe("Steam sign-in", () => {
     const [user] = await db().select().from(users).where(eq(users.id, result.userId));
     expect(user).toMatchObject({ username: `rin_${run}`, name: `Rin ${run}` });
     expect(user!.oauthAccountCreatedAt?.getTime()).toBe(1263407589 * 1000);
+    expect((await steamAccount(steamId))[0]?.login).toBe(`Rin ${run}`);
+  });
+
+  it("prefers the Steam custom URL over the display name for username and stored login", async () => {
+    const steamId = newSteamId();
+    const result = await signIn(steamId, {
+      steamApiKey: "test-key",
+      fetchImpl: steamStub({ personaName: "Anyone", customUrl: `rinfgc-${run}` }),
+    });
+    const [user] = await db().select().from(users).where(eq(users.id, result.userId));
+    expect(user!.username).toBe(`rinfgc-${run}`);
+    expect((await steamAccount(steamId))[0]?.login).toBe(`rinfgc-${run}`);
   });
 });

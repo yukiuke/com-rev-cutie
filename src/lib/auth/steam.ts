@@ -115,13 +115,22 @@ const playerSummaries = z.object({
         steamid: z.string(),
         personaname: z.string().optional(),
         timecreated: z.number().optional(),
+        profileurl: z.string().optional(),
       }),
     ),
   }),
 });
 
+const CUSTOM_URL_RE = /^https:\/\/steamcommunity\.com\/id\/([A-Za-z0-9_-]{2,32})\/$/;
+
+/** Steam's unique vanity handle, if the user set one; `/profiles/<id>/` URLs yield null. */
+export function steamCustomUrl(profileUrl: string | undefined): string | null {
+  return (profileUrl && CUSTOM_URL_RE.exec(profileUrl)?.[1]) || null;
+}
+
 export interface SteamProfile {
   personaName: string | null;
+  customUrl: string | null;
   timeCreated: number | null;
 }
 
@@ -140,7 +149,11 @@ export async function fetchSteamProfile(
     const parsed = playerSummaries.safeParse(await res.json());
     const player = parsed.success ? parsed.data.response.players.find((p) => p.steamid === steamId) : undefined;
     if (!player) return null;
-    return { personaName: player.personaname ?? null, timeCreated: player.timecreated ?? null };
+    return {
+      personaName: player.personaname ?? null,
+      customUrl: steamCustomUrl(player.profileurl),
+      timeCreated: player.timecreated ?? null,
+    };
   } catch {
     return null;
   }

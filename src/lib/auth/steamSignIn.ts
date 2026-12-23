@@ -108,6 +108,7 @@ export async function completeSteamSignIn(
     {
       steamid: assertion.steamId,
       personaname: steamProfile?.personaName,
+      customurl: steamProfile?.customUrl,
       timecreated: steamProfile?.timeCreated,
     },
     undefined,

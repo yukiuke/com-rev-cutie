@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { configuredProviders } from "@/auth";
 import { signInAction } from "@/app/actions";
+import { authErrorMessage } from "@/lib/authErrors";
 import { env } from "@/lib/env";
 
 export const metadata: Metadata = { title: "Sign in" };
@@ -13,14 +14,9 @@ const TIER_HINT: Record<string, string> = {
   discord: "Community tier (1.0x weight)",
 };
 
-const ERROR_MESSAGE: Record<string, string> = {
-  steam: "Steam sign-in couldn't be completed. Please try again.",
-  steam_linked: "That Steam account is already linked to a different user.",
-};
-
 export default async function SignInPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
-  const errorMessage = error ? ERROR_MESSAGE[error] : undefined;
+  const errorMessage = authErrorMessage(error);
   const providers = configuredProviders();
   const oauth = providers.filter((p) => p.id !== "nodemailer");
   const hasEmail = providers.some((p) => p.id === "nodemailer");

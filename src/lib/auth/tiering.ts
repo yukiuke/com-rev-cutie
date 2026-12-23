@@ -36,6 +36,7 @@ const discordProfile = z.object({ id: z.string(), username: z.string() });
 const steamProfile = z.object({
   steamid: z.string().regex(/^\d{17}$/),
   personaname: z.string().nullish(),
+  customurl: z.string().nullish(),
   timecreated: z.number().int().positive().nullish(),
 });
 
@@ -86,7 +87,7 @@ export function parseOAuthProfile(provider: string, profile: unknown): OAuthSign
       return {
         provider,
         providerId: p.data.steamid,
-        login: p.data.personaname || null,
+        login: p.data.customurl || p.data.personaname || null,
         accountCreatedAt: p.data.timecreated ? new Date(p.data.timecreated * 1000) : null,
         publicRepoCount: 0,
       };

@@ -45,6 +45,9 @@ describe("tier assignment", () => {
       login: null,
       accountCreatedAt: null,
     });
+    expect(
+      parseOAuthProfile("steam", { steamid: "76561197960435530", personaname: "Rin", customurl: "rinfgc" }),
+    ).toMatchObject({ login: "rinfgc" });
     expect(parseOAuthProfile("steam", { steamid: "123" })).toBeNull();
     expect(tierForSignals({ provider: "steam", publicRepoCount: 0 }, false)).toBe("tier_1_community");
   });
@@ -61,10 +64,19 @@ describe("tier assignment", () => {
 });
 
 describe("maintainer repo ownership", () => {
-  it("requires a matching provider and owner login", () => {
-    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://github.com/Rin/recomp")).toBe(true);
-    expect(actorOwnsRepo({ username: "rin", oauthProvider: "gitlab" }, "https://github.com/rin/recomp")).toBe(false);
-    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://github.com/rinx/recomp")).toBe(false);
-    expect(actorOwnsRepo({ username: "rin", oauthProvider: "github" }, "https://codeberg.org/rin/recomp")).toBe(false);
+  it("matches the repo owner against the linked login for that forge, case-insensitively", () => {
+    expect(actorOwnsRepo({ forgeLogins: { github: "rin" } }, "https://github.com/Rin/recomp")).toBe(true);
+    expect(actorOwnsRepo({ forgeLogins: { gitlab: "Rin" } }, "https://gitlab.com/rin/group/recomp")).toBe(true);
+    expect(actorOwnsRepo({ forgeLogins: { github: "rin" } }, "https://github.com/rinx/recomp")).toBe(false);
+  });
+
+  it("never accepts a login from a different forge", () => {
+    expect(actorOwnsRepo({ forgeLogins: { gitlab: "rin" } }, "https://github.com/rin/recomp")).toBe(false);
+    expect(actorOwnsRepo({ forgeLogins: { github: "rin" } }, "https://gitlab.com/rin/recomp")).toBe(false);
+  });
+
+  it("rejects users without a linked forge account (e.g. Steam-only) and unsupported hosts", () => {
+    expect(actorOwnsRepo({ forgeLogins: {} }, "https://github.com/rin/recomp")).toBe(false);
+    expect(actorOwnsRepo({ forgeLogins: { github: "rin" } }, "https://codeberg.org/rin/recomp")).toBe(false);
   });
 });

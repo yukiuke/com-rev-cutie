@@ -75,8 +75,14 @@ export const accounts = pgTable(
     scope: text("scope"),
     id_token: text("id_token"),
     session_state: text("session_state"),
+    // Provider handle (GitHub/GitLab login, Steam custom URL...), refreshed on every sign-in.
+    // Repo ownership is verified against this, never against users.username.
+    login: text("login"),
   },
-  (t) => [primaryKey({ columns: [t.provider, t.providerAccountId] })],
+  (t) => [
+    primaryKey({ columns: [t.provider, t.providerAccountId] }),
+    index("idx_accounts_provider_login").on(t.provider, sql`lower(${t.login})`),
+  ],
 );
 
 export const sessions = pgTable("sessions", {

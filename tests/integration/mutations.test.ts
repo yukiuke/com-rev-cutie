@@ -1,12 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { games, projects, securityReports, users, type VerificationTier } from "@db/schema";
+import { accounts, games, projects, securityReports, users, type VerificationTier } from "@db/schema";
 import { db, sql } from "@/lib/db";
 import { redis } from "@/lib/redis";
 import { rateLimit } from "@/lib/rateLimit";
 import { applySignIn } from "@/lib/auth/applySignIn";
 import {
+  actorOwnsRepo,
   createProject,
   linkForkParent,
   loadActor,
@@ -31,11 +32,17 @@ const hooks: MutationHooks = {
 let gameId: string;
 const userIds: string[] = [];
 
-async function makeUser(name: string, tier: VerificationTier, provider: string | null = null): Promise<Actor> {
+/** Creates a user plus a linked account whose login deliberately differs from the username. */
+async function makeUser(
+  name: string,
+  tier: VerificationTier,
+  provider: string | null = null,
+  opts: { username?: string; login?: string } = {},
+): Promise<Actor> {
   const [u] = await db()
     .insert(users)
     .values({
-      username: `${name}_${run}`.slice(0, 32),
+      username: (opts.username ?? `${name}_${run}`).slice(0, 32),
       tier,
       oauthProvider: provider,
       oauthProviderId: provider ? `it-${name}-${run}` : null,
@@ -43,8 +50,25 @@ async function makeUser(name: string, tier: VerificationTier, provider: string |
     })
     .returning();
   userIds.push(u!.id);
+  if (provider) await linkAccount(u!.id, provider, `it-${name}-${run}`, opts.login ?? `${name}-${run}`);
   return (await loadActor(db(), u!.id))!;
 }
+
+async function linkAccount(userId: string, provider: string, providerAccountId: string, login: string) {
+  await db().insert(accounts).values({ userId, type: "oauth", provider, providerAccountId, login });
+}
+
+const projectInput = (slug: string, repoUrl: string) => ({
+  gameId,
+  slug,
+  name: `Project ${slug}`,
+  summary: "Ownership verification test project.",
+  type: "mod" as const,
+  repoUrl,
+  isOpenSource: true,
+  isAssetFree: true,
+  aiAssistedTag: false,
+});
 
 const expectMutationError = async (p: Promise<unknown>, status: number) => {
   await expect(p).rejects.toBeInstanceOf(MutationError);
@@ -104,7 +128,7 @@ describe("project creation and maintainer verification", () => {
         name: "Integration Root",
         summary: "Root project for integration tests.",
         type: "decomp",
-        repoUrl: `https://github.com/${maintainer.username}/root`,
+        repoUrl: `https://github.com/${maintainer.forgeLogins.github}/root`,
         isOpenSource: true,
         isAssetFree: true,
         aiAssistedTag: false,
@@ -136,6 +160,68 @@ describe("project creation and maintainer verification", () => {
       hooks,
     );
     expect(project.maintainerUserId).toBeNull();
+  });
+});
+
+describe("ownership is verified against stored forge logins, not usernames", () => {
+  const ownerLogin = `rin-${run}`;
+
+  it("ignores a Steam user who squats the owner's name, and accepts the real GitHub owner", async () => {
+    const squatter = await makeUser("itsquat", "tier_1_community", "steam", { username: ownerLogin, login: ownerLogin });
+    const squatted = await createProject(
+      db(),
+      squatter,
+      projectInput(`it-squat-${run}`, `https://github.com/${ownerLogin}/recomp`),
+      hooks,
+    );
+    expect(squatted.maintainerUserId).toBeNull();
+
+    const owner = await makeUser("itowner", "tier_2_developer", "github", {
+      username: `rin_ab12_${run}`,
+      login: ownerLogin,
+    });
+    const owned = await createProject(
+      db(),
+      owner,
+      projectInput(`it-owned-${run}`, `https://github.com/${ownerLogin}/recomp-two`),
+      hooks,
+    );
+    expect(owned.maintainerUserId).toBe(owner.id);
+  });
+
+  it("lets a Steam-first user claim repos after linking GitHub", async () => {
+    const login = `steamfirst-${run}`;
+    const steamUser = await makeUser("itsteam1st", "tier_1_community", "steam");
+    const before = await createProject(
+      db(),
+      steamUser,
+      projectInput(`it-pre-link-${run}`, `https://github.com/${login}/one`),
+      hooks,
+    );
+    expect(before.maintainerUserId).toBeNull();
+
+    await linkAccount(steamUser.id, "github", `it-gh-${run}`, login);
+    const linked = (await loadActor(db(), steamUser.id))!;
+    expect(linked.oauthProvider).toBe("steam");
+    expect(linked.forgeLogins).toEqual({ github: login });
+    const after = await createProject(
+      db(),
+      linked,
+      projectInput(`it-post-link-${run}`, `https://github.com/${login}/two`),
+      hooks,
+    );
+    expect(after.maintainerUserId).toBe(steamUser.id);
+  });
+
+  it("refreshes the stored login on sign-in so forge renames are honored", async () => {
+    const githubId = 98_000_000 + Math.floor(Math.random() * 1e6);
+    const renamed = await makeUser("itrename", "tier_2_developer");
+    await linkAccount(renamed.id, "github", String(githubId), `old-name-${run}`);
+    await applySignIn(db(), renamed.id, "github", { id: githubId, login: `New-Name-${run}`, public_repos: 3 }, undefined);
+    const actor = (await loadActor(db(), renamed.id))!;
+    expect(actor.forgeLogins.github).toBe(`New-Name-${run}`);
+    expect(actorOwnsRepo(actor, `https://github.com/new-name-${run}/x`)).toBe(true);
+    expect(actorOwnsRepo(actor, `https://github.com/old-name-${run}/x`)).toBe(false);
   });
 });
 

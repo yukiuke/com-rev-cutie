@@ -2,8 +2,9 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { auth, signIn, signOut } from "@/auth";
+import { auth, configuredProviders, signIn, signOut } from "@/auth";
 import { db } from "@/lib/db";
+import { LINKABLE_PROVIDERS, unlinkAccount } from "@/lib/services/accounts";
 import {
   linkForkParent,
   loadActor,
@@ -68,13 +69,32 @@ export async function linkForkParentAction(slug: string, raw: unknown): Promise<
   });
 }
 
+const redirectArg = z.enum(["/", "/settings/accounts"]).catch("/");
+
 export async function signInAction(formData: FormData) {
   const provider = z.enum(["github", "gitlab", "discord", "nodemailer"]).parse(formData.get("provider"));
   const email = formData.get("email");
   await signIn(provider, {
-    redirectTo: "/",
+    redirectTo: redirectArg.parse(formData.get("redirectTo") ?? undefined),
     ...(provider === "nodemailer" ? { email: z.email().parse(email) } : {}),
   });
+}
+
+export async function unlinkAccountAction(provider: string): Promise<ActionResult> {
+  try {
+    const session = await auth();
+    if (!session?.user?.id) return { ok: false, error: "Sign in required." };
+    const parsed = z.enum(LINKABLE_PROVIDERS).parse(provider);
+    const emailSignInAvailable = configuredProviders().some((p) => p.id === "nodemailer");
+    await unlinkAccount(db(), session.user.id, parsed, { emailSignInAvailable });
+    revalidatePath("/settings/accounts");
+    return { ok: true, message: "Disconnected." };
+  } catch (err) {
+    if (err instanceof MutationError) return { ok: false, error: err.message };
+    if (err instanceof z.ZodError) return { ok: false, error: "Unknown provider." };
+    console.error("[action] unlink failed", err);
+    return { ok: false, error: "Something went wrong." };
+  }
 }
 
 export async function signOutAction() {

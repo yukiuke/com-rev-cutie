@@ -4,6 +4,7 @@ import {
   fetchSteamProfile,
   STEAM_OPENID_ENDPOINT,
   steamCallbackSchema,
+  steamCustomUrl,
   steamReturnTo,
   validateSteamAssertion,
   verifyWithSteam,
@@ -95,11 +96,37 @@ describe("verifyWithSteam", () => {
   });
 });
 
+describe("steamCustomUrl", () => {
+  it("extracts vanity handles and ignores numeric profile URLs", () => {
+    expect(steamCustomUrl("https://steamcommunity.com/id/rinfgc/")).toBe("rinfgc");
+    expect(steamCustomUrl("https://steamcommunity.com/profiles/76561197960435530/")).toBeNull();
+    expect(steamCustomUrl("https://evil.example/id/rinfgc/")).toBeNull();
+    expect(steamCustomUrl(undefined)).toBeNull();
+  });
+});
+
 describe("fetchSteamProfile", () => {
   it("reads public profile fields and tolerates private or failed lookups", async () => {
     const id = "76561197960435530";
-    const ok = respond(JSON.stringify({ response: { players: [{ steamid: id, personaname: "Rin", timecreated: 1063407589 }] } }));
-    expect(await fetchSteamProfile(id, "key", ok)).toEqual({ personaName: "Rin", timeCreated: 1063407589 });
+    const ok = respond(
+      JSON.stringify({
+        response: {
+          players: [
+            {
+              steamid: id,
+              personaname: "Rin",
+              timecreated: 1063407589,
+              profileurl: "https://steamcommunity.com/id/rinfgc/",
+            },
+          ],
+        },
+      }),
+    );
+    expect(await fetchSteamProfile(id, "key", ok)).toEqual({
+      personaName: "Rin",
+      customUrl: "rinfgc",
+      timeCreated: 1063407589,
+    });
     expect(await fetchSteamProfile(id, "key", respond(JSON.stringify({ response: { players: [] } })))).toBeNull();
     expect(await fetchSteamProfile(id, "key", respond("nope", 403))).toBeNull();
   });

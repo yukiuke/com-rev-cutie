@@ -14,7 +14,13 @@ export function SiteHeader({ session }: { session: ViewerSession | null }) {
       </Link>
       {session ? (
         <div className="flex items-center gap-2">
-          <span className="text-sm font-semibold">@{session.username}</span>
+          <Link
+            href="/settings/accounts"
+            title="Linked accounts"
+            className="text-sm font-semibold underline-offset-4 hover:underline"
+          >
+            @{session.username}
+          </Link>
           <span className="pill bg-ink text-card">{TIER_LABEL[session.tier]}</span>
           <form action={signOutAction}>
             <button type="submit" className="text-xs font-semibold text-ink/60 hover:text-ink">

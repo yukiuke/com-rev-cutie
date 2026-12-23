@@ -1,10 +1,13 @@
 /**
  * Sample data for local development. Projects, users, and reviews are
- * fictional; repository URLs point at a placeholder `sample-fgc` org.
+ * fictional. Forge logins and repository owners use a `sample-` prefix
+ * (e.g. `github.com/sample-decomp-dolphin/...`), and unclaimed projects live
+ * under a placeholder `sample-fgc` org.
  */
 import { createHash } from "node:crypto";
 import { sql as dsql } from "drizzle-orm";
 import {
+  accounts,
   games,
   projectReleases,
   projects,
@@ -88,7 +91,7 @@ const PROJECTS: ProjectSeed[] = [
     name: "Melee Decompilation",
     summary: "Matching C decompilation of Melee NTSC 1.02. Byte-identical builds verified in CI against the original DOL.",
     type: "decomp",
-    repo: "https://github.com/sample-fgc/melee-decomp",
+    repo: "https://github.com/sample-decomp-dolphin/melee-decomp",
     isOpenSource: true,
     hasCiBuilds: true,
     isAssetFree: true,
@@ -111,7 +114,7 @@ const PROJECTS: ProjectSeed[] = [
     name: "Melee Native",
     summary: "Native PC/SteamOS port built on the decomp. Vulkan renderer, 1:1 frame timing, GameCube adapter support.",
     type: "port",
-    repo: "https://github.com/sample-fgc/melee-native",
+    repo: "https://github.com/sample-rollback-rae/melee-native",
     isOpenSource: true,
     hasCiBuilds: true,
     isAssetFree: true,
@@ -133,7 +136,7 @@ const PROJECTS: ProjectSeed[] = [
     name: "Melee Native Rollback",
     summary: "Fork of Melee Native adding GGPO-style rollback netcode, delay-based fallback, and a frame-advance training HUD.",
     type: "mod",
-    repo: "https://gitlab.com/sample-fgc/melee-native-rollback",
+    repo: "https://gitlab.com/sample-frame-data-fae/melee-native-rollback",
     isOpenSource: true,
     hasCiBuilds: false,
     isAssetFree: true,
@@ -172,7 +175,7 @@ const PROJECTS: ProjectSeed[] = [
     name: "Smash 64 Recompiled",
     summary: "Static recompilation of Smash 64 to native code. Unlocked framerate, widescreen, and modern controller remapping.",
     type: "recomp",
-    repo: "https://github.com/sample-fgc/ssb64-recomp",
+    repo: "https://github.com/sample-n64-recomp-rin/ssb64-recomp",
     isOpenSource: true,
     hasCiBuilds: true,
     isAssetFree: true,
@@ -253,6 +256,19 @@ async function main() {
     )
     .returning();
   const userBy = new Map(userRows.map((u) => [u.username, u]));
+
+  // GitHub/GitLab logins can't contain underscores, so they differ from the display usernames.
+  const loginFor = (u: (typeof USERS)[number]) =>
+    u.provider === "github" || u.provider === "gitlab" ? `sample-${u.username.replace(/_/g, "-")}` : u.username;
+  await database.insert(accounts).values(
+    USERS.filter((u) => u.provider).map((u) => ({
+      userId: userBy.get(u.username)!.id,
+      type: "oauth" as const,
+      provider: u.provider!,
+      providerAccountId: `seed-${u.username}`,
+      login: loginFor(u),
+    })),
+  );
 
   const projectId = new Map<string, string>();
   for (const p of PROJECTS) {
