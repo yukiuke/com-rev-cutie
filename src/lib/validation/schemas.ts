@@ -122,6 +122,14 @@ export const createSecurityReportSchema = z.strictObject({
   description: z.string().trim().min(20).max(4000),
 });
 
+export const MODERATION_OUTCOMES = ["verified_threat", "false_positive", "resolved_in_newer_release"] as const;
+
+export const moderateSecurityReportSchema = z.strictObject({
+  reportId: z.uuid(),
+  status: z.enum(MODERATION_OUTCOMES),
+  note: z.string().trim().max(500).optional(),
+});
+
 export const linkForkParentSchema = z.strictObject({
   projectId: z.uuid(),
   parentProjectId: z.uuid(),
@@ -149,4 +157,5 @@ export type CreateProjectInput = z.infer<typeof createProjectSchema>;
 export type CreateReleaseInput = z.infer<typeof createReleaseSchema>;
 export type CreateReviewInput = z.infer<typeof createReviewSchema>;
 export type CreateSecurityReportInput = z.infer<typeof createSecurityReportSchema>;
+export type ModerateSecurityReportInput = z.infer<typeof moderateSecurityReportSchema>;
 export type ProjectSearchInput = z.infer<typeof projectSearchSchema>;

@@ -143,7 +143,8 @@ export const FAQ = [
         <p>
           Every project starts at 40. It gains 20 for open source, 10 for automated CI builds, 5 for not shipping
           game assets, and 25 if VirusTotal finds nothing in the latest release. Many VirusTotal detections, or a
-          verified malware report on the latest release, take points away.
+          verified malware report on any release, take points away. A verified report keeps counting until a
+          moderator marks it resolved, or until a newer release scans clean on VirusTotal.
         </p>
       </>
     ),
@@ -401,8 +402,9 @@ export const FAQ = [
         </p>
         <p>
           Reports need sandbox evidence: a link to a VirusTotal, Hybrid Analysis, or Any.Run report. Anyone can claim
-          a file has a virus, so a report doesn&apos;t affect the score until it&apos;s verified. When the maintainer
-          ships a new release, reports about older releases are marked as resolved.
+          a file has a virus, so a report doesn&apos;t affect the score until a moderator checks the evidence and
+          verifies it. Shipping a new release doesn&apos;t clear a verified report; a moderator has to mark it resolved,
+          or the new release has to scan clean on VirusTotal.
         </p>
       </>
     ),

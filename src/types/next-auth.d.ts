@@ -7,6 +7,7 @@ declare module "next-auth" {
       id: string;
       tier: VerificationTier;
       username: string;
+      isModerator: boolean;
     } & DefaultSession["user"];
   }
 }

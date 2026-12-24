@@ -99,6 +99,15 @@ podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
   -c "UPDATE users SET tier = 'tier_2_developer' WHERE email = 'you@example.com';"
 ```
 
+Moderators review security reports at `/moderation`. There's no UI for granting the role; set it in the database the same way, and it applies on the next page load:
+
+```bash
+podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
+  -c "UPDATE users SET is_moderator = true WHERE email = 'you@example.com';"
+```
+
+A moderator can't review reports against a project they maintain, or reports they filed. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index.
+
 To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`. Steam needs no registration: set `AUTH_STEAM_ENABLED=true` in `.env` and restart the dev server. Steam accepts `localhost` as the return address.
 
 ### Linked accounts

@@ -4,7 +4,7 @@ import { projectReleases, projects } from "@db/schema";
 import type { Database } from "@/lib/db";
 import { env } from "@/lib/env";
 import { parseRepoUrl, type RepoRef } from "@/lib/repoUrl";
-import { publishRelease } from "@/lib/services/releases";
+import { publishRelease, resolveThreatsAfterCleanScan } from "@/lib/services/releases";
 
 const TIMEOUT_MS = 10_000;
 
@@ -184,6 +184,9 @@ export async function syncRepoTelemetry(db: Database, projectId: string): Promis
         .update(projectReleases)
         .set({ vtMaliciousCount: vt.malicious, vtTotalEngines: vt.total })
         .where(eq(projectReleases.id, latest.id));
+      changed = true;
+    }
+    if (vt?.malicious === 0 && (await resolveThreatsAfterCleanScan(db, projectId, latest.id)) > 0) {
       changed = true;
     }
   }

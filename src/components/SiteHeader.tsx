@@ -15,6 +15,11 @@ export function SiteHeader({ session }: { session: ViewerSession | null }) {
       </Link>
       {session ? (
         <div className="flex items-center gap-2">
+          {session.isModerator && (
+            <Link href="/moderation" className="text-sm font-semibold underline-offset-4 hover:underline">
+              Moderation
+            </Link>
+          )}
           <Link
             href="/settings/accounts"
             title="Linked accounts"

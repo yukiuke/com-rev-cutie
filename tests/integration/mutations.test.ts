@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
 import { accounts, games, projects, securityReports, users, type VerificationTier } from "@db/schema";
@@ -11,6 +11,7 @@ import {
   createProject,
   linkForkParent,
   loadActor,
+  moderateSecurityReport,
   MutationError,
   publishProjectRelease,
   submitReview,
@@ -18,6 +19,7 @@ import {
   type Actor,
   type MutationHooks,
 } from "@/lib/services/mutations";
+import { CLEAN_SCAN_NOTE, resolveThreatsAfterCleanScan } from "@/lib/services/releases";
 import { recalculateProject } from "@/worker/jobs/recalculateScores";
 
 const run = randomBytes(3).toString("hex");
@@ -90,6 +92,7 @@ let maintainer: Actor;
 let dev: Actor;
 let community: Actor;
 let unverified: Actor;
+let moderator: Actor;
 
 beforeAll(async () => {
   const [g] = await db()
@@ -101,6 +104,9 @@ beforeAll(async () => {
   dev = await makeUser("itdev", "tier_2_developer", "gitlab");
   community = await makeUser("itcomm", "tier_1_community", "discord");
   unverified = await makeUser("itnew", "tier_0_unverified");
+  const mod = await makeUser("itmod", "tier_2_developer", "github");
+  await db().update(users).set({ isModerator: true }).where(eq(users.id, mod.id));
+  moderator = (await loadActor(db(), mod.id))!;
 });
 
 afterAll(async () => {
@@ -228,6 +234,8 @@ describe("ownership is verified against stored forge logins, not usernames", () 
 describe("releases, reviews, and security flags", () => {
   let projectId: string;
   let v1: string;
+  let v2Id: string;
+  let reportId: string;
 
   beforeAll(async () => {
     const [p] = await db().select().from(projects).where(eq(projects.slug, `it-root-${run}`));
@@ -267,19 +275,78 @@ describe("releases, reviews, and security flags", () => {
     const created = await submitSecurityReport(db(), dev, report, hooks);
     expect(created.reviewerWeight).toBeCloseTo(2.0, 2);
     expect(created.status).toBe("pending_verification");
+    reportId = created.id;
   });
 
-  it("verified threats crush the STI, and a new release resolves them", async () => {
-    await db().update(securityReports).set({ status: "verified_threat" }).where(eq(securityReports.projectId, projectId));
+  it("only lets an unconflicted moderator review a report", async () => {
+    const verify = { reportId, status: "verified_threat" as const };
+    await expectMutationError(moderateSecurityReport(db(), community, verify, hooks), 403);
+    await expectMutationError(moderateSecurityReport(db(), { ...maintainer, isModerator: true }, verify, hooks), 403);
+    await expectMutationError(moderateSecurityReport(db(), { ...dev, isModerator: true }, verify, hooks), 403);
+    await expectMutationError(
+      moderateSecurityReport(db(), moderator, { reportId, status: "resolved_in_newer_release" }, hooks),
+      409,
+    );
+    await expectMutationError(
+      moderateSecurityReport(db(), moderator, { reportId: randomUUID(), status: "false_positive" }, hooks),
+      404,
+    );
+  });
+
+  it("verified threats crush the STI and survive a new release", async () => {
+    const before = await recalculateProject(db(), projectId);
+    changedProjects.length = 0;
+    const row = await moderateSecurityReport(
+      db(),
+      moderator,
+      { reportId, status: "verified_threat", note: "Sandbox shows a startup-folder dropper." },
+      hooks,
+    );
+    expect(row.moderatedBy).toBe(moderator.id);
+    expect(row.moderatorNote).toBe("Sandbox shows a startup-folder dropper.");
+    expect(changedProjects).toContain(projectId);
+    await expectMutationError(moderateSecurityReport(db(), moderator, { reportId, status: "verified_threat" }, hooks), 409);
+
     const flagged = await recalculateProject(db(), projectId);
     expect(flagged!.securityTrustIndex).toBeLessThan(30);
+    expect(flagged!.securityTrustIndex).toBeLessThan(before!.securityTrustIndex);
 
-    await publishProjectRelease(db(), maintainer, { projectId, versionTag: "v2" }, hooks);
-    const flags = await db().select().from(securityReports).where(eq(securityReports.projectId, projectId));
-    expect(flags.every((f) => f.status === "resolved_in_newer_release")).toBe(true);
+    const v2 = await publishProjectRelease(db(), maintainer, { projectId, versionTag: "v2" }, hooks);
+    v2Id = v2.id;
+    const [flag] = await db().select().from(securityReports).where(eq(securityReports.id, reportId));
+    expect(flag!.status).toBe("verified_threat");
+    const afterRelease = await recalculateProject(db(), projectId);
+    expect(afterRelease!.securityTrustIndex).toBe(flagged!.securityTrustIndex);
+  });
 
+  it("a clean scan of the newer release resolves threats on older releases", async () => {
+    const flagged = await recalculateProject(db(), projectId);
+    expect(await resolveThreatsAfterCleanScan(db(), projectId, v1)).toBe(0);
+    expect(await resolveThreatsAfterCleanScan(db(), projectId, v2Id)).toBe(1);
+    const [flag] = await db().select().from(securityReports).where(eq(securityReports.id, reportId));
+    expect(flag!.status).toBe("resolved_in_newer_release");
+    expect(flag!.moderatorNote).toBe(CLEAN_SCAN_NOTE);
     const recovered = await recalculateProject(db(), projectId);
     expect(recovered!.securityTrustIndex).toBeGreaterThan(flagged!.securityTrustIndex);
+  });
+
+  it("lets moderators dismiss pending reports and correct verified ones", async () => {
+    const baseline = (await recalculateProject(db(), projectId))!.securityTrustIndex;
+    const report = {
+      releaseId: v2Id,
+      behaviorCategory: "unauthorized_network" as const,
+      evidenceUrl: "https://any.run/report/abc",
+      description: "Phones home to an unknown host on every launch.",
+    };
+    const dismissed = await submitSecurityReport(db(), community, report, hooks);
+    await moderateSecurityReport(db(), moderator, { reportId: dismissed.id, status: "false_positive" }, hooks);
+    expect((await recalculateProject(db(), projectId))!.securityTrustIndex).toBe(baseline);
+
+    const corrected = await submitSecurityReport(db(), community, report, hooks);
+    await moderateSecurityReport(db(), moderator, { reportId: corrected.id, status: "verified_threat" }, hooks);
+    expect((await recalculateProject(db(), projectId))!.securityTrustIndex).toBeLessThan(baseline);
+    await moderateSecurityReport(db(), moderator, { reportId: corrected.id, status: "false_positive" }, hooks);
+    expect((await recalculateProject(db(), projectId))!.securityTrustIndex).toBe(baseline);
   });
 });
 

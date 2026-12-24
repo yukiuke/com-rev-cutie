@@ -36,6 +36,13 @@
       "when": 1798041191220,
       "tag": "0004_score_history",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798136730358,
+      "tag": "0005_moderation",
+      "breakpoints": true
     }
   ]
 }

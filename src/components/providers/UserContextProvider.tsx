@@ -7,6 +7,7 @@ export interface ViewerSession {
   id: string;
   username: string;
   tier: VerificationTier;
+  isModerator: boolean;
 }
 
 interface UserContextValue {

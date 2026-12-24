@@ -61,10 +61,11 @@ export const { handlers, auth, signIn, signOut } = NextAuth((): NextAuthConfig =
     pages: { signIn: "/signin", error: "/signin" },
     callbacks: {
       session({ session, user }) {
-        const u = user as typeof user & { tier: VerificationTier; username: string };
+        const u = user as typeof user & { tier: VerificationTier; username: string; isModerator: boolean };
         session.user.id = u.id;
         session.user.tier = u.tier;
         session.user.username = u.username;
+        session.user.isModerator = u.isModerator;
         return session;
       },
     },

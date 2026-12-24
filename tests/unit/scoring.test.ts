@@ -19,7 +19,7 @@ import {
 } from "@/lib/scoring/bayesian";
 import {
   flagPenalty,
-  resolveFlagsForNewRelease,
+  threatsClearedByCleanScan,
   securityTrustIndex,
   sourceBaseline,
   vtModifier,
@@ -205,45 +205,47 @@ describe("security trust index", () => {
   it("clamps to [0, 100]", () => {
     const flags: SecurityFlag[] = [{ releaseId: "r1", status: "verified_threat", reviewerWeight: 2 }];
     expect(
-      securityTrustIndex({ ...fullSource, latestReleaseId: "r1", latestVtMaliciousCount: 0, flags: [] }),
+      securityTrustIndex({ ...fullSource, latestVtMaliciousCount: 0, flags: [] }),
     ).toBe(100);
     expect(
       securityTrustIndex({
         isOpenSource: false,
         hasCiBuilds: false,
         isAssetFree: false,
-        latestReleaseId: "r1",
         latestVtMaliciousCount: 20,
         flags,
       }),
     ).toBe(0);
   });
 
-  it("only penalizes verified threats on the latest release", () => {
+  it("penalizes verified threats on any release, and nothing else", () => {
     const flags: SecurityFlag[] = [
       { releaseId: "old", status: "verified_threat", reviewerWeight: 1 },
+      { releaseId: "old", status: "resolved_in_newer_release", reviewerWeight: 2 },
       { releaseId: "new", status: "pending_verification", reviewerWeight: 1 },
       { releaseId: "new", status: "false_positive", reviewerWeight: 1 },
       { releaseId: "new", status: "verified_threat", reviewerWeight: 0.5 },
     ];
-    expect(flagPenalty(flags, "new")).toBe(25);
-    expect(flagPenalty(flags, null)).toBe(0);
+    expect(flagPenalty(flags)).toBe(75);
+    expect(flagPenalty([])).toBe(0);
   });
 
-  it("resolves open flags when a newer release ships, resetting the penalty", () => {
+  it("a clean scan of the latest release clears threats on older releases only", () => {
     const flags: SecurityFlag[] = [
       { releaseId: "v1", status: "verified_threat", reviewerWeight: 1.5 },
       { releaseId: "v1", status: "pending_verification", reviewerWeight: 1 },
       { releaseId: "v1", status: "false_positive", reviewerWeight: 1 },
+      { releaseId: "v2", status: "verified_threat", reviewerWeight: 1 },
     ];
-    expect(flagPenalty(flags, "v1")).toBe(75);
-    const resolved = resolveFlagsForNewRelease(flags, "v2");
-    expect(resolved.map((f) => f.status)).toEqual([
+    expect(flagPenalty(flags)).toBe(125);
+    const cleared = threatsClearedByCleanScan(flags, "v2");
+    expect(cleared.map((f) => f.status)).toEqual([
       "resolved_in_newer_release",
-      "resolved_in_newer_release",
+      "pending_verification",
       "false_positive",
+      "verified_threat",
     ]);
-    expect(flagPenalty(resolved, "v2")).toBe(0);
+    expect(flagPenalty(cleared)).toBe(50);
   });
 });
 

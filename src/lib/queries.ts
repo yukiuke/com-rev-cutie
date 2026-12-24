@@ -7,6 +7,7 @@ import {
   projectScoreSummaries,
   projectType,
   reviews,
+  securityReports,
   users,
   verificationTier,
   type OsBreakdown,
@@ -452,6 +453,38 @@ export async function getProjectDetail(slug: string) {
 }
 
 export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
+
+export async function listModerationQueue() {
+  return db()
+    .select({
+      id: securityReports.id,
+      status: securityReports.status,
+      behaviorCategory: securityReports.behaviorCategory,
+      evidenceUrl: securityReports.evidenceUrl,
+      description: securityReports.description,
+      reviewerWeight: securityReports.reviewerWeight,
+      moderatorNote: securityReports.moderatorNote,
+      moderatedAt: securityReports.moderatedAt,
+      createdAt: securityReports.createdAt,
+      reporterId: securityReports.reporterId,
+      reporterUsername: users.username,
+      reporterTier: users.tier,
+      projectSlug: projects.slug,
+      projectName: projects.name,
+      maintainerUserId: projects.maintainerUserId,
+      versionTag: projectReleases.versionTag,
+      releaseIsLatest: projectReleases.isLatest,
+    })
+    .from(securityReports)
+    .innerJoin(projects, eq(projects.id, securityReports.projectId))
+    .innerJoin(projectReleases, eq(projectReleases.id, securityReports.releaseId))
+    .innerJoin(users, eq(users.id, securityReports.reporterId))
+    .where(inArray(securityReports.status, ["pending_verification", "verified_threat"]))
+    .orderBy(securityReports.createdAt)
+    .limit(500);
+}
+
+export type ModerationQueueItem = Awaited<ReturnType<typeof listModerationQueue>>[number];
 
 export async function listProjectOptions() {
   return db()

@@ -8,6 +8,7 @@ import { LINKABLE_PROVIDERS, unlinkAccount } from "@/lib/services/accounts";
 import {
   linkForkParent,
   loadActor,
+  moderateSecurityReport,
   MutationError,
   submitReview,
   submitSecurityReport,
@@ -16,6 +17,7 @@ import {
   createReviewSchema,
   createSecurityReportSchema,
   linkForkParentSchema,
+  moderateSecurityReportSchema,
 } from "@/lib/validation/schemas";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
@@ -59,6 +61,16 @@ export async function submitSecurityReportAction(slug: string, raw: unknown): Pr
     await submitSecurityReport(db(), await actorOrThrow(userId), input);
     return "Report filed for verification.";
   });
+}
+
+export async function moderateSecurityReportAction(slug: string, raw: unknown): Promise<ActionResult> {
+  const result = await run(slugArg.parse(slug), async (userId) => {
+    const input = moderateSecurityReportSchema.parse(raw);
+    await moderateSecurityReport(db(), await actorOrThrow(userId), input);
+    return "Report updated. Scores will refresh in a few seconds.";
+  });
+  if (result.ok) revalidatePath("/moderation");
+  return result;
 }
 
 export async function linkForkParentAction(slug: string, raw: unknown): Promise<ActionResult> {

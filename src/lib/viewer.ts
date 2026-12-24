@@ -6,7 +6,12 @@ export const getViewer = cache(async (): Promise<ViewerSession | null> => {
   try {
     const session = await auth();
     if (!session?.user?.id) return null;
-    return { id: session.user.id, username: session.user.username, tier: session.user.tier };
+    return {
+      id: session.user.id,
+      username: session.user.username,
+      tier: session.user.tier,
+      isModerator: session.user.isModerator === true,
+    };
   } catch {
     return null;
   }

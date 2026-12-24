@@ -7,6 +7,7 @@ import {
   reviews,
   securityReports,
   users,
+  type SecurityFlagStatus,
   type VerificationTier,
 } from "@db/schema";
 import type { Database } from "@/lib/db";
@@ -20,6 +21,7 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
+  ModerateSecurityReportInput,
 } from "@/lib/validation/schemas";
 import { publishRelease } from "./releases";
 
@@ -39,6 +41,7 @@ export interface Actor {
   id: string;
   username: string;
   tier: VerificationTier;
+  isModerator: boolean;
   oauthProvider: string | null;
   accountCreatedAt: Date;
   /** Logins of linked forge accounts, the only basis for repo ownership. */
@@ -64,6 +67,7 @@ export async function loadActor(db: Database, userId: string): Promise<Actor | n
     id: u.id,
     username: u.username,
     tier: u.tier,
+    isModerator: u.isModerator,
     oauthProvider: u.oauthProvider,
     accountCreatedAt: u.oauthAccountCreatedAt ?? u.createdAt,
     forgeLogins: await loadForgeLogins(db, u.id),
@@ -173,6 +177,7 @@ export async function publishProjectRelease(
 
   const release = await publishRelease(db, input);
   if (!release) throw new MutationError(409, "That version tag already exists.");
+  if (release.sha256Hash && !hooks.onProjectChanged) await enqueueTelemetrySync(project.id, release.id);
   await changed(hooks, project.id);
   return release;
 }
@@ -257,6 +262,59 @@ export async function submitSecurityReport(
 
   await changed(hooks, target.projectId);
   return row!;
+}
+
+/** Allowed moderator transitions, keyed by the outcome; values are the statuses it may come from. */
+const MODERATION_FROM: Record<ModerateSecurityReportInput["status"], SecurityFlagStatus[]> = {
+  verified_threat: ["pending_verification"],
+  false_positive: ["pending_verification", "verified_threat"],
+  resolved_in_newer_release: ["verified_threat"],
+};
+
+export async function moderateSecurityReport(
+  db: Database,
+  actor: Actor,
+  input: ModerateSecurityReportInput,
+  hooks: MutationHooks = {},
+) {
+  if (!actor.isModerator) throw new MutationError(403, "Only moderators can review security reports.");
+
+  const [report] = await db
+    .select({
+      status: securityReports.status,
+      reporterId: securityReports.reporterId,
+      projectId: securityReports.projectId,
+      maintainerUserId: projects.maintainerUserId,
+    })
+    .from(securityReports)
+    .innerJoin(projects, eq(projects.id, securityReports.projectId))
+    .where(eq(securityReports.id, input.reportId))
+    .limit(1);
+  if (!report) throw new MutationError(404, "Report not found.");
+  if (report.maintainerUserId === actor.id) {
+    throw new MutationError(403, "Maintainers cannot moderate reports against their own project.");
+  }
+  if (report.reporterId === actor.id) throw new MutationError(403, "You cannot moderate your own report.");
+
+  const from = MODERATION_FROM[input.status];
+  if (!from.includes(report.status)) {
+    throw new MutationError(409, `A ${report.status.replace(/_/g, " ")} report can't be marked ${input.status.replace(/_/g, " ")}.`);
+  }
+
+  const [row] = await db
+    .update(securityReports)
+    .set({
+      status: input.status,
+      moderatedBy: actor.id,
+      moderatedAt: new Date(),
+      moderatorNote: input.note || null,
+    })
+    .where(and(eq(securityReports.id, input.reportId), eq(securityReports.status, report.status)))
+    .returning();
+  if (!row) throw new MutationError(409, "Another moderator updated this report first. Reload and try again.");
+
+  await changed(hooks, report.projectId);
+  return row;
 }
 
 /** Tier 2+ may attach a parent to a project that has none, provided it does not form a cycle. */

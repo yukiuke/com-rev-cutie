@@ -63,10 +63,11 @@ export async function enqueueRecalculate(projectId: string): Promise<void> {
   );
 }
 
-export async function enqueueTelemetrySync(projectId: string): Promise<void> {
-  await telemetryQueue().add(
-    "sync-repo-telemetry",
-    { projectId },
-    { deduplication: { id: `telemetry:${projectId}`, ttl: 60_000 } },
-  );
+/**
+ * Pass `releaseId` for a newly published release so its VirusTotal lookup isn't
+ * swallowed by a sync of the same project that ran within the dedup window.
+ */
+export async function enqueueTelemetrySync(projectId: string, releaseId?: string): Promise<void> {
+  const id = releaseId ? `telemetry:${projectId}:${releaseId}` : `telemetry:${projectId}`;
+  await telemetryQueue().add("sync-repo-telemetry", { projectId }, { deduplication: { id, ttl: 60_000 } });
 }

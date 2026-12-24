@@ -50,6 +50,7 @@ export const users = pgTable(
     reputationScore: numeric("reputation_score", { precision: 6, scale: 2, mode: "number" })
       .notNull()
       .default(0),
+    isModerator: boolean("is_moderator").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Auth.js adapter columns
     name: text("name"),
@@ -252,9 +253,15 @@ export const securityReports = pgTable(
     description: text("description").notNull(),
     status: securityFlagStatus("status").notNull().default("pending_verification"),
     reviewerWeight: numeric("reviewer_weight", { precision: 4, scale: 3, mode: "number" }).notNull(),
+    moderatedBy: uuid("moderated_by").references(() => users.id, { onDelete: "set null" }),
+    moderatedAt: timestamp("moderated_at", { withTimezone: true }),
+    moderatorNote: varchar("moderator_note", { length: 500 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index("idx_security_reports_release").on(t.releaseId, t.status)],
+  (t) => [
+    index("idx_security_reports_release").on(t.releaseId, t.status),
+    index("idx_security_reports_status").on(t.status, t.createdAt),
+  ],
 );
 
 // ============================================================================

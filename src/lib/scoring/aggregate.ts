@@ -111,7 +111,6 @@ export function aggregateProject(input: AggregateInput): ProjectSummary {
     isOpenSource: input.isOpenSource,
     hasCiBuilds: input.hasCiBuilds,
     isAssetFree: input.isAssetFree,
-    latestReleaseId: latest?.id ?? null,
     latestVtMaliciousCount: latest?.vtMaliciousCount,
     flags: input.flags,
   });

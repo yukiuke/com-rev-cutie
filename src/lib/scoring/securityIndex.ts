@@ -38,11 +38,13 @@ export interface SecurityFlag {
   reviewerWeight: number;
 }
 
-/** Sum of 50 * reviewer_weight for each verified threat on the current latest release. */
-export function flagPenalty(flags: readonly SecurityFlag[], latestReleaseId: string | null): number {
-  if (!latestReleaseId) return 0;
+/**
+ * Sum of 50 * reviewer_weight for each verified threat on any release. A threat
+ * keeps counting until a moderator or a clean scan of a newer release resolves it.
+ */
+export function flagPenalty(flags: readonly SecurityFlag[]): number {
   return flags
-    .filter((f) => f.status === "verified_threat" && f.releaseId === latestReleaseId)
+    .filter((f) => f.status === "verified_threat")
     .reduce((sum, f) => sum + 50 * f.reviewerWeight, 0);
 }
 
@@ -51,32 +53,29 @@ export function clamp(value: number, min: number, max: number): number {
 }
 
 export interface SecurityIndexInput extends SourceSignals {
-  latestReleaseId: string | null;
   latestVtMaliciousCount: number | null | undefined;
   flags: readonly SecurityFlag[];
 }
 
 export function securityTrustIndex(input: SecurityIndexInput): number {
   return clamp(
-    sourceBaseline(input) +
-      vtModifier(input.latestVtMaliciousCount) -
-      flagPenalty(input.flags, input.latestReleaseId),
+    sourceBaseline(input) + vtModifier(input.latestVtMaliciousCount) - flagPenalty(input.flags),
     0,
     100,
   );
 }
 
 /**
- * Status transition applied when a new release is published: open flags on
- * earlier releases become `resolved_in_newer_release`.
+ * Applied when the latest release scans clean on VirusTotal: verified threats on
+ * other (older) releases become `resolved_in_newer_release`. A threat verified on
+ * the clean release itself stays, since a moderator confirmed what VirusTotal missed.
  */
-export function resolveFlagsForNewRelease<T extends SecurityFlag>(
+export function threatsClearedByCleanScan<T extends SecurityFlag>(
   flags: readonly T[],
-  newReleaseId: string,
+  latestReleaseId: string,
 ): T[] {
   return flags.map((f) =>
-    f.releaseId !== newReleaseId &&
-    (f.status === "pending_verification" || f.status === "verified_threat")
+    f.status === "verified_threat" && f.releaseId !== latestReleaseId
       ? { ...f, status: "resolved_in_newer_release" as const }
       : f,
   );
