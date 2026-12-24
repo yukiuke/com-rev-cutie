@@ -1,13 +1,13 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState } from "react";
-import type { CpuArch, TargetOs, VerificationTier } from "@db/schema";
+import type { CpuArch, TargetOs, UserRole, VerificationTier } from "@db/schema";
 
 export interface ViewerSession {
   id: string;
   username: string;
   tier: VerificationTier;
-  isModerator: boolean;
+  role: UserRole;
 }
 
 interface UserContextValue {

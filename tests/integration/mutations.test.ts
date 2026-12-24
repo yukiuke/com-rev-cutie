@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, inArray } from "drizzle-orm";
-import { accounts, games, projects, securityReports, users, type VerificationTier } from "@db/schema";
+import { accounts, games, moderationActions, projects, securityReports, users, type VerificationTier } from "@db/schema";
 import { db, sql } from "@/lib/db";
 import { redis } from "@/lib/redis";
 import { rateLimit } from "@/lib/rateLimit";
@@ -11,7 +11,6 @@ import {
   createProject,
   linkForkParent,
   loadActor,
-  moderateSecurityReport,
   MutationError,
   publishProjectRelease,
   submitReview,
@@ -19,6 +18,7 @@ import {
   type Actor,
   type MutationHooks,
 } from "@/lib/services/mutations";
+import { moderateSecurityReport } from "@/lib/services/moderation";
 import { CLEAN_SCAN_NOTE, resolveThreatsAfterCleanScan } from "@/lib/services/releases";
 import { recalculateProject } from "@/worker/jobs/recalculateScores";
 
@@ -105,13 +105,16 @@ beforeAll(async () => {
   community = await makeUser("itcomm", "tier_1_community", "discord");
   unverified = await makeUser("itnew", "tier_0_unverified");
   const mod = await makeUser("itmod", "tier_2_developer", "github");
-  await db().update(users).set({ isModerator: true }).where(eq(users.id, mod.id));
+  await db().update(users).set({ role: "moderator" }).where(eq(users.id, mod.id));
   moderator = (await loadActor(db(), mod.id))!;
 });
 
 afterAll(async () => {
   await db().delete(games).where(eq(games.id, gameId));
-  if (userIds.length) await db().delete(users).where(inArray(users.id, userIds));
+  if (userIds.length) {
+    await db().delete(moderationActions).where(inArray(moderationActions.actorId, userIds));
+    await db().delete(users).where(inArray(users.id, userIds));
+  }
   await sql().end();
   redis().disconnect();
 });
@@ -281,8 +284,8 @@ describe("releases, reviews, and security flags", () => {
   it("only lets an unconflicted moderator review a report", async () => {
     const verify = { reportId, status: "verified_threat" as const };
     await expectMutationError(moderateSecurityReport(db(), community, verify, hooks), 403);
-    await expectMutationError(moderateSecurityReport(db(), { ...maintainer, isModerator: true }, verify, hooks), 403);
-    await expectMutationError(moderateSecurityReport(db(), { ...dev, isModerator: true }, verify, hooks), 403);
+    await expectMutationError(moderateSecurityReport(db(), { ...maintainer, role: "moderator" }, verify, hooks), 403);
+    await expectMutationError(moderateSecurityReport(db(), { ...dev, role: "moderator" }, verify, hooks), 403);
     await expectMutationError(
       moderateSecurityReport(db(), moderator, { reportId, status: "resolved_in_newer_release" }, hooks),
       409,

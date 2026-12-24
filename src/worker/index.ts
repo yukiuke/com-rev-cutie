@@ -5,6 +5,7 @@ import { RECALCULATE_QUEUE, TELEMETRY_QUEUE } from "@/lib/constants";
 import { db, sql } from "@/lib/db";
 import { env } from "@/lib/env";
 import { runMigrations } from "@/lib/migrate";
+import { purgeIpEvents } from "@/lib/services/access";
 import {
   enqueueRecalculate,
   enqueueTelemetrySync,
@@ -18,6 +19,7 @@ import { recalculateProject } from "./jobs/recalculateScores";
 import { syncRepoTelemetry } from "./jobs/syncRepoTelemetry";
 
 const SWEEP_EVERY_MS = 6 * 60 * 60 * 1000;
+const PURGE_IP_EVERY_MS = 24 * 60 * 60 * 1000;
 
 async function main() {
   if (process.env.RUN_MIGRATIONS !== "false") {
@@ -37,6 +39,9 @@ async function main() {
   const telemetry = new Worker<TelemetryJobData>(
     TELEMETRY_QUEUE,
     async (job) => {
+      if (job.data.purgeIpEvents) {
+        return { purged: await purgeIpEvents(db(), env().IP_RETENTION_DAYS) };
+      }
       if (job.data.sweep) {
         const rows = await db()
           .select({ id: projects.id })
@@ -58,6 +63,12 @@ async function main() {
     "telemetry-sweep",
     { every: SWEEP_EVERY_MS },
     { name: "telemetry-sweep", data: { sweep: true } },
+  );
+
+  await telemetryQueue().upsertJobScheduler(
+    "purge-ip-events",
+    { every: PURGE_IP_EVERY_MS },
+    { name: "purge-ip-events", data: { purgeIpEvents: true } },
   );
 
   for (const w of [scores, telemetry]) {

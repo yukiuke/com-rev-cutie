@@ -1,5 +1,5 @@
 import type { DefaultSession } from "next-auth";
-import type { VerificationTier } from "@db/schema";
+import type { UserRole, VerificationTier } from "@db/schema";
 
 declare module "next-auth" {
   interface Session {
@@ -7,7 +7,7 @@ declare module "next-auth" {
       id: string;
       tier: VerificationTier;
       username: string;
-      isModerator: boolean;
+      role: UserRole;
     } & DefaultSession["user"];
   }
 }

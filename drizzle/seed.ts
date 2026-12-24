@@ -242,7 +242,7 @@ async function main() {
 
   console.log("Resetting tables...");
   await database.execute(
-    dsql`TRUNCATE security_reports, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
+    dsql`TRUNCATE moderation_actions, moderation_flags, user_bans, ip_bans, user_ip_events, site_settings, security_reports, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
   );
 
   const gameRows = await database.insert(games).values(GAMES).returning();

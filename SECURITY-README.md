@@ -13,9 +13,12 @@ This document covers what feeds the index, how it's calculated, what triggers a 
 | Loads inputs from Postgres and writes the summary and daily history | `src/worker/jobs/recalculateScores.ts` |
 | Forge and VirusTotal telemetry | `src/worker/jobs/syncRepoTelemetry.ts` |
 | Queues, debounce, and the 6-hour scheduler | `src/lib/queue/client.ts`, `src/worker/index.ts` |
-| Mutations that enqueue recalculation, including `moderateSecurityReport` | `src/lib/services/mutations.ts` |
+| Mutations that enqueue recalculation | `src/lib/services/mutations.ts` |
+| Staff actions (`moderateSecurityReport`, review removal, flags, bans, roles, settings) and the audit log | `src/lib/services/moderation.ts` |
+| Role permissions | `src/lib/auth/permissions.ts` |
+| IP bans, IP capture and retention | `src/lib/services/access.ts`, `src/lib/clientIp.ts`, `src/lib/requestIp.ts` |
 | Release publishing and clean-scan resolution (`resolveThreatsAfterCleanScan`) | `src/lib/services/releases.ts` |
-| Moderation queue page and actions | `src/app/moderation/page.tsx`, `src/components/moderation/ModerationActions.tsx`, `listModerationQueue` in `src/lib/queries.ts` |
+| Admin panel pages, actions and queries | `src/app/admin/`, `src/components/admin/`, `src/lib/adminQueries.ts` |
 | Reporter weight | `src/lib/scoring/weights.ts` |
 | Signal gate and display thresholds | `src/lib/scoring/bayesian.ts` (`securityGate`), `src/lib/format.ts` |
 
@@ -105,6 +108,7 @@ Every STI change goes through the `recalculate-project` job on the `scores` Bull
 - `submitReview`
 - `submitSecurityReport`
 - `moderateSecurityReport`
+- `removeReviews`, `restoreReviews`, `purgeReviews`, and `banUser` with "remove all their reviews" (removed reviews are excluded from scoring)
 - `linkForkParent`
 
 Reviews, fork links, and filing a report (which starts as pending) don't change the STI's inputs. They trigger it only because the job recomputes everything.
@@ -124,7 +128,7 @@ Each sync:
 
 ### Manual
 
-There's no admin endpoint, CLI command, or UI to force a recalculation. The only ways to run one by hand are:
+There's no admin endpoint, CLI command, or UI to force a recalculation, although removing or restoring a review from the admin panel enqueues one for that project. The only ways to run one by hand are:
 
 - `npm run db:seed`, which truncates every table, reseeds, and recomputes all projects. It's for development only.
 - Calling `recalculateProject(db, projectId)` directly from a script or test, as the integration tests do.
@@ -143,7 +147,7 @@ flowchart LR
 
 ## Moderation
 
-Moderators are users with `users.is_moderator = true`. There's no UI for granting the role; it's set in the database (see the README's sign-in section). Moderators get a **Moderation** link in the header that opens `/moderation`, which lists pending reports and active (verified) threats, oldest first, with the reporter, their weight, the evidence link, and the description. Anyone else gets a 404 there.
+Staff are users whose `users.role` is `moderator` or `admin` (see the README's sign-in section for bootstrapping the first admin). Both get an **Admin** link in the header. Security reports are handled at `/admin/reports`, which shows every report in every status with filters; the old `/moderation` URL redirects there. Anyone else gets a 404 on `/admin`.
 
 ```mermaid
 stateDiagram-v2
@@ -153,22 +157,47 @@ stateDiagram-v2
   verified_threat --> resolved_in_newer_release: moderator resolves
   verified_threat --> resolved_in_newer_release: newer latest release scans clean
   verified_threat --> false_positive: moderator corrects
+  false_positive --> pending_verification: admin reopens
+  resolved_in_newer_release --> pending_verification: admin reopens
 ```
 
 `moderateSecurityReport` enforces:
 
-- the actor is a moderator (403 otherwise);
+- the actor is staff, and not banned (403 otherwise). Reopening needs the admin-only `report.reopen` permission;
 - the actor doesn't maintain the project and didn't file the report (403);
 - the transition is one of those above (409 otherwise, for example resolving a report that was never verified);
 - the update is conditional on the status the moderator saw, so if two moderators act at once, the second gets a 409.
 
-It records `moderated_by`, `moderated_at`, and an optional `moderator_note` (up to 500 characters), then enqueues `recalculate-project`.
+It records `moderated_by`, `moderated_at`, and an optional `moderator_note` (up to 500 characters), writes a `moderation_actions` audit row in the same transaction, then enqueues `recalculate-project`.
 
 ### Clean-scan resolution
 
 When the latest release has a SHA-256 and VirusTotal reports 0 detections, `resolveThreatsAfterCleanScan` marks every verified threat on *other* releases as `resolved_in_newer_release`, with the note "Cleared by clean VirusTotal scan of a newer release". A threat verified on the release that just scanned clean stays in place, since a moderator confirmed something VirusTotal missed. This runs on every telemetry sync where the scan is clean, so a threat later verified against an older release is also cleared on the next sync.
 
 Releases auto-created from forge tags have no hash and are never scanned, so tagging a release on GitHub, GitLab, or Codeberg can't clear a verified threat. Only the maintainer's publish-release form, with a hash, can.
+
+## Staff tools, bans and the audit log
+
+Permissions per role live in `src/lib/auth/permissions.ts`; services check them with `requirePermission`, which also rejects banned staff. Rules that apply to every staff action:
+
+- Staff can't act on their own reviews, reports or account, or on reviews and reports for projects they maintain.
+- Moderators can't ban or unban staff, or change roles. Nobody can change their own role, and the last admin can't be demoted (the check locks admin rows).
+- Each action writes an append-only `moderation_actions` row (actor, action, target, note, before/after metadata, actor IP) in the same transaction as the change. Purging a review stores a full snapshot of it there.
+
+**Reviews** are soft-deleted (`removed_at`, `removed_by`, `removal_reason`). Removed reviews disappear from project pages, stats and `recalculateProject`, and the `(release_id, user_id)` unique constraint still applies, so a removed review can't be reposted on the same release.
+
+**User bans** (`user_bans`) have a reason and an optional expiry; a ban is active while it isn't revoked or expired. Banning deletes all of the user's sessions. While active, the Auth.js `signIn` callback and the Steam callback refuse sign-in, and every write path (`requireActor`, server actions, and the service `guard`) returns 403 with the reason.
+
+**IP bans** (`ip_bans.cidr`) are matched with Postgres `inet <<= cidr`. They're checked on sign-in (Auth.js `signIn` callback and both Steam routes) and on every write. Browsing stays open. Schema validation rejects ranges wider than /16 (IPv4) or /32 (IPv6), the service refuses ranges containing the acting admin's own IP, and the UI asks for typed confirmation on ranges wider than /24 or /48.
+
+**Client IPs** come from `X-Forwarded-For`, read `TRUSTED_PROXY_HOPS` entries from the right, since everything to the left is client-controlled. With the default of `0` no IP is trusted: nothing is recorded and IP bans never match, and the IP bans page says so. Rate limiting falls back to the old best-effort header so it keeps working. Trusted IPs are recorded in `user_ip_events` on sign-in and on every project, release, review and security report submission, and the worker deletes them after `IP_RETENTION_DAYS` (default 90). Only admins (`ip.view`) can see IPs or search users by IP or CIDR.
+
+**Site settings** (`site_settings`, typed by `siteSettingsSchema`) are cached for 30 seconds per process:
+
+- `readOnlyMode` blocks every non-staff write.
+- `registrationsOpen` blocks new accounts. Linking a provider while signed in still works.
+- `minReviewTier` is enforced in `submitReview`.
+- `announcementBanner` is plain text rendered under the header.
 
 ## Known gaps
 

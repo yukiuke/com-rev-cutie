@@ -2,6 +2,7 @@ import Link from "next/link";
 import { signOutAction } from "@/app/actions";
 import { HelpLink } from "@/components/HelpLink";
 import type { ViewerSession } from "@/components/providers/UserContextProvider";
+import { isStaff } from "@/lib/auth/permissions";
 import { TIER_LABEL } from "@/lib/format";
 
 export function SiteHeader({ session }: { session: ViewerSession | null }) {
@@ -15,9 +16,9 @@ export function SiteHeader({ session }: { session: ViewerSession | null }) {
       </Link>
       {session ? (
         <div className="flex items-center gap-2">
-          {session.isModerator && (
-            <Link href="/moderation" className="text-sm font-semibold underline-offset-4 hover:underline">
-              Moderation
+          {isStaff(session.role) && (
+            <Link href="/admin" className="text-sm font-semibold underline-offset-4 hover:underline">
+              Admin
             </Link>
           )}
           <Link

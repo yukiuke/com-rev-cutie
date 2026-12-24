@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   accounts,
   projectReleases,
@@ -6,8 +6,9 @@ import {
   projectScoreSummaries,
   reviews,
   securityReports,
+  userBans,
   users,
-  type SecurityFlagStatus,
+  type UserRole,
   type VerificationTier,
 } from "@db/schema";
 import type { Database } from "@/lib/db";
@@ -21,8 +22,9 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
-  ModerateSecurityReportInput,
 } from "@/lib/validation/schemas";
+import { getSiteSettings } from "@/lib/settings";
+import { recordIpEvent } from "./access";
 import { publishRelease } from "./releases";
 
 export class MutationError extends Error {
@@ -37,11 +39,20 @@ export class MutationError extends Error {
 export type ForgeProvider = "github" | "gitlab";
 export const FORGE_PROVIDERS: readonly ForgeProvider[] = ["github", "gitlab"];
 
+export interface ActiveBan {
+  id: string;
+  reason: string;
+  expiresAt: Date | null;
+}
+
 export interface Actor {
   id: string;
   username: string;
   tier: VerificationTier;
-  isModerator: boolean;
+  role: UserRole;
+  activeBan: ActiveBan | null;
+  /** Trusted client IP of the current request, when known. */
+  ip?: string | null;
   oauthProvider: string | null;
   accountCreatedAt: Date;
   /** Logins of linked forge accounts, the only basis for repo ownership. */
@@ -60,6 +71,19 @@ export async function loadForgeLogins(db: Database, userId: string): Promise<Act
   return logins;
 }
 
+export const activeBanWhere = () =>
+  and(isNull(userBans.revokedAt), or(isNull(userBans.expiresAt), gt(userBans.expiresAt, sql`now()`)));
+
+export async function loadActiveBan(db: Database, userId: string): Promise<ActiveBan | null> {
+  const [ban] = await db
+    .select({ id: userBans.id, reason: userBans.reason, expiresAt: userBans.expiresAt })
+    .from(userBans)
+    .where(and(eq(userBans.userId, userId), activeBanWhere()))
+    .orderBy(sql`${userBans.expiresAt} DESC NULLS FIRST`)
+    .limit(1);
+  return ban ?? null;
+}
+
 export async function loadActor(db: Database, userId: string): Promise<Actor | null> {
   const [u] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!u) return null;
@@ -67,7 +91,8 @@ export async function loadActor(db: Database, userId: string): Promise<Actor | n
     id: u.id,
     username: u.username,
     tier: u.tier,
-    isModerator: u.isModerator,
+    role: u.role,
+    activeBan: await loadActiveBan(db, u.id),
     oauthProvider: u.oauthProvider,
     accountCreatedAt: u.oauthAccountCreatedAt ?? u.createdAt,
     forgeLogins: await loadForgeLogins(db, u.id),
@@ -80,7 +105,15 @@ export interface MutationHooks {
   skipRateLimit?: boolean;
 }
 
+export function assertNotBanned(actor: Pick<Actor, "activeBan">) {
+  const ban = actor.activeBan;
+  if (!ban) return;
+  const until = ban.expiresAt ? `until ${ban.expiresAt.toISOString().slice(0, 10)}` : "permanently";
+  throw new MutationError(403, `Your account is suspended ${until}: ${ban.reason}`);
+}
+
 async function guard(actor: Actor, action: RateLimitAction, hooks: MutationHooks) {
+  assertNotBanned(actor);
   if (hooks.skipRateLimit) return;
   const rl = await rateLimit(action, actor.id);
   if (!rl.allowed) {
@@ -157,6 +190,7 @@ export async function createProject(
     return row!;
   });
 
+  await recordIpEvent(db, actor.id, actor.ip, "project");
   if (project.repoUrl && !hooks.onProjectChanged) await enqueueTelemetrySync(project.id);
   await changed(hooks, project.id);
   return project;
@@ -177,6 +211,7 @@ export async function publishProjectRelease(
 
   const release = await publishRelease(db, input);
   if (!release) throw new MutationError(409, "That version tag already exists.");
+  await recordIpEvent(db, actor.id, actor.ip, "release");
   if (release.sha256Hash && !hooks.onProjectChanged) await enqueueTelemetrySync(project.id, release.id);
   await changed(hooks, project.id);
   return release;
@@ -203,6 +238,8 @@ export async function submitReview(
   input: CreateReviewInput,
   hooks: MutationHooks = {},
 ) {
+  const { minReviewTier } = await getSiteSettings(db);
+  requireTier(actor, minReviewTier, "Reviewing");
   const target = await loadReleaseWithProject(db, input.releaseId);
   await guard(actor, "submitReview", hooks);
 
@@ -229,6 +266,7 @@ export async function submitReview(
     .returning();
   if (!row) throw new MutationError(409, "You have already reviewed this release.");
 
+  await recordIpEvent(db, actor.id, actor.ip, "review");
   await changed(hooks, target.projectId);
   return row;
 }
@@ -260,61 +298,9 @@ export async function submitSecurityReport(
     .values({ ...input, projectId: target.projectId, reporterId: actor.id, reviewerWeight })
     .returning();
 
+  await recordIpEvent(db, actor.id, actor.ip, "security_report");
   await changed(hooks, target.projectId);
   return row!;
-}
-
-/** Allowed moderator transitions, keyed by the outcome; values are the statuses it may come from. */
-const MODERATION_FROM: Record<ModerateSecurityReportInput["status"], SecurityFlagStatus[]> = {
-  verified_threat: ["pending_verification"],
-  false_positive: ["pending_verification", "verified_threat"],
-  resolved_in_newer_release: ["verified_threat"],
-};
-
-export async function moderateSecurityReport(
-  db: Database,
-  actor: Actor,
-  input: ModerateSecurityReportInput,
-  hooks: MutationHooks = {},
-) {
-  if (!actor.isModerator) throw new MutationError(403, "Only moderators can review security reports.");
-
-  const [report] = await db
-    .select({
-      status: securityReports.status,
-      reporterId: securityReports.reporterId,
-      projectId: securityReports.projectId,
-      maintainerUserId: projects.maintainerUserId,
-    })
-    .from(securityReports)
-    .innerJoin(projects, eq(projects.id, securityReports.projectId))
-    .where(eq(securityReports.id, input.reportId))
-    .limit(1);
-  if (!report) throw new MutationError(404, "Report not found.");
-  if (report.maintainerUserId === actor.id) {
-    throw new MutationError(403, "Maintainers cannot moderate reports against their own project.");
-  }
-  if (report.reporterId === actor.id) throw new MutationError(403, "You cannot moderate your own report.");
-
-  const from = MODERATION_FROM[input.status];
-  if (!from.includes(report.status)) {
-    throw new MutationError(409, `A ${report.status.replace(/_/g, " ")} report can't be marked ${input.status.replace(/_/g, " ")}.`);
-  }
-
-  const [row] = await db
-    .update(securityReports)
-    .set({
-      status: input.status,
-      moderatedBy: actor.id,
-      moderatedAt: new Date(),
-      moderatorNote: input.note || null,
-    })
-    .where(and(eq(securityReports.id, input.reportId), eq(securityReports.status, report.status)))
-    .returning();
-  if (!row) throw new MutationError(409, "Another moderator updated this report first. Reload and try again.");
-
-  await changed(hooks, report.projectId);
-  return row;
 }
 
 /** Tier 2+ may attach a parent to a project that has none, provided it does not form a cycle. */

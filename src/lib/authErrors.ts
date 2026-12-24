@@ -4,6 +4,8 @@ const AUTH_ERROR_MESSAGE: Record<string, string> = {
   steam_linked: "That Steam account is already linked to a different user.",
   OAuthAccountNotLinked: "That account is already linked to a different user.",
   AccessDenied: "Sign-in was cancelled or denied.",
+  banned: "This account or network is suspended. Contact the moderators if you think this is a mistake.",
+  closed: "New sign-ups are paused right now. Existing accounts can still sign in.",
   Verification: "That sign-in link has expired or was already used.",
 };
 

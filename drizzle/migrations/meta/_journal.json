@@ -43,6 +43,20 @@
       "when": 1798136730358,
       "tag": "0005_moderation",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798141654321,
+      "tag": "0006_admin_panel",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798141662459,
+      "tag": "0007_drop_is_moderator",
+      "breakpoints": true
     }
   ]
 }

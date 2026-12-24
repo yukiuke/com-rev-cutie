@@ -6,15 +6,22 @@ var __export = (target, all) => {
 
 // src/worker/index.ts
 import { Worker } from "bullmq";
-import { isNotNull as isNotNull2 } from "drizzle-orm";
+import { isNotNull as isNotNull3 } from "drizzle-orm";
 
 // drizzle/schema.ts
 var schema_exports = {};
 __export(schema_exports, {
   accounts: () => accounts,
   cpuArch: () => cpuArch,
+  flagStatus: () => flagStatus,
+  flagTargetType: () => flagTargetType,
   games: () => games,
+  ipBans: () => ipBans,
+  ipEvent: () => ipEvent,
+  moderationActions: () => moderationActions,
+  moderationFlags: () => moderationFlags,
   projectReleases: () => projectReleases,
+  projectScoreHistory: () => projectScoreHistory,
   projectScoreSummaries: () => projectScoreSummaries,
   projectType: () => projectType,
   projects: () => projects,
@@ -22,7 +29,11 @@ __export(schema_exports, {
   securityFlagStatus: () => securityFlagStatus,
   securityReports: () => securityReports,
   sessions: () => sessions,
+  siteSettings: () => siteSettings,
   targetOs: () => targetOs,
+  userBans: () => userBans,
+  userIpEvents: () => userIpEvents,
+  userRole: () => userRole,
   users: () => users,
   verificationTier: () => verificationTier,
   verificationTokens: () => verificationTokens
@@ -33,7 +44,10 @@ import {
   boolean,
   char,
   check,
+  cidr,
+  date,
   index,
+  inet,
   integer,
   jsonb,
   numeric,
@@ -53,6 +67,7 @@ var verificationTier = pgEnum("verification_tier", [
   "tier_2_developer",
   "tier_3_maintainer"
 ]);
+var userRole = pgEnum("user_role", ["user", "moderator", "admin"]);
 var users = pgTable(
   "users",
   {
@@ -65,6 +80,7 @@ var users = pgTable(
     oauthAccountCreatedAt: timestamp("oauth_account_created_at", { withTimezone: true }),
     publicRepoCount: integer("public_repo_count").notNull().default(0),
     reputationScore: numeric("reputation_score", { precision: 6, scale: 2, mode: "number" }).notNull().default(0),
+    role: userRole("role").notNull().default("user"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Auth.js adapter columns
     name: text("name"),
@@ -86,9 +102,15 @@ var accounts = pgTable(
     token_type: text("token_type"),
     scope: text("scope"),
     id_token: text("id_token"),
-    session_state: text("session_state")
+    session_state: text("session_state"),
+    // Provider handle (GitHub/GitLab login, Steam custom URL...), refreshed on every sign-in.
+    // Repo ownership is verified against this, never against users.username.
+    login: text("login")
   },
-  (t) => [primaryKey({ columns: [t.provider, t.providerAccountId] })]
+  (t) => [
+    primaryKey({ columns: [t.provider, t.providerAccountId] }),
+    index("idx_accounts_provider_login").on(t.provider, sql`lower(${t.login})`)
+  ]
 );
 var sessions = pgTable("sessions", {
   sessionToken: text("session_token").primaryKey(),
@@ -181,11 +203,18 @@ var reviews = pgTable(
     body: text("body"),
     baseWeight: numeric("base_weight", { precision: 4, scale: 3, mode: "number" }).notNull(),
     helpfulUpvotes: integer("helpful_upvotes").notNull().default(0),
-    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Soft delete: removed reviews are hidden from the site and excluded from scoring.
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references(() => users.id, { onDelete: "set null" }),
+    removalReason: varchar("removal_reason", { length: 500 })
   },
   (t) => [
     unique("reviews_release_user_unique").on(t.releaseId, t.userId),
     index("idx_reviews_project_os").on(t.projectId, t.os),
+    index("idx_reviews_created_at").on(t.createdAt),
+    index("idx_reviews_visible_project").on(t.projectId).where(sql`${t.removedAt} IS NULL`),
+    index("idx_reviews_user").on(t.userId),
     check("reviews_performance_range", sql`${t.performanceScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_originality_range", sql`${t.originalityScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_completeness_range", sql`${t.completenessScore} BETWEEN 1.0 AND 5.0`),
@@ -211,9 +240,15 @@ var securityReports = pgTable(
     description: text("description").notNull(),
     status: securityFlagStatus("status").notNull().default("pending_verification"),
     reviewerWeight: numeric("reviewer_weight", { precision: 4, scale: 3, mode: "number" }).notNull(),
+    moderatedBy: uuid("moderated_by").references(() => users.id, { onDelete: "set null" }),
+    moderatedAt: timestamp("moderated_at", { withTimezone: true }),
+    moderatorNote: varchar("moderator_note", { length: 500 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
   },
-  (t) => [index("idx_security_reports_release").on(t.releaseId, t.status)]
+  (t) => [
+    index("idx_security_reports_release").on(t.releaseId, t.status),
+    index("idx_security_reports_status").on(t.status, t.createdAt)
+  ]
 );
 var metric = (name) => numeric(name, { precision: 3, scale: 2, mode: "number" }).notNull().default(3.2);
 var projectScoreSummaries = pgTable(
@@ -234,6 +269,109 @@ var projectScoreSummaries = pgTable(
   },
   (t) => [index("idx_summaries_signal_sort").on(sql`${t.compositeSignalScore} DESC`)]
 );
+var projectScoreHistory = pgTable(
+  "project_score_history",
+  {
+    projectId: uuid("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+    day: date("day", { mode: "string" }).notNull(),
+    compositeSignalScore: numeric("composite_signal_score", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    securityTrustIndex: numeric("security_trust_index", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    totalReviews: integer("total_reviews").notNull(),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [primaryKey({ columns: [t.projectId, t.day] })]
+);
+var flagTargetType = pgEnum("flag_target_type", ["review", "user", "security_report"]);
+var flagStatus = pgEnum("flag_status", ["open", "resolved", "dismissed"]);
+var moderationFlags = pgTable(
+  "moderation_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    targetType: flagTargetType("target_type").notNull(),
+    targetId: uuid("target_id").notNull(),
+    note: varchar("note", { length: 1e3 }),
+    status: flagStatus("status").notNull().default("open"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolutionNote: varchar("resolution_note", { length: 1e3 })
+  },
+  (t) => [
+    index("idx_flags_status").on(t.status, t.createdAt),
+    index("idx_flags_target").on(t.targetType, t.targetId)
+  ]
+);
+var userBans = pgTable(
+  "user_bans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Null means permanent. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" })
+  },
+  (t) => [index("idx_user_bans_user").on(t.userId, t.createdAt)]
+);
+var ipBans = pgTable(
+  "ip_bans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cidr: cidr("cidr").notNull(),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" })
+  },
+  (t) => [index("idx_ip_bans_cidr").using("gist", t.cidr.op("inet_ops"))]
+);
+var ipEvent = pgEnum("ip_event", ["sign_in", "review", "security_report", "project", "release"]);
+var userIpEvents = pgTable(
+  "user_ip_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    ip: inet("ip").notNull(),
+    event: ipEvent("event").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [
+    index("idx_ip_events_user").on(t.userId, t.createdAt),
+    index("idx_ip_events_ip").using("gist", t.ip.op("inet_ops")),
+    index("idx_ip_events_created_at").on(t.createdAt)
+  ]
+);
+var moderationActions = pgTable(
+  "moderation_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    action: varchar("action", { length: 48 }).notNull(),
+    targetType: varchar("target_type", { length: 32 }).notNull(),
+    targetId: uuid("target_id"),
+    note: varchar("note", { length: 1e3 }),
+    metadata: jsonb("metadata").$type().notNull().default({}),
+    ip: inet("ip"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (t) => [
+    index("idx_mod_actions_created_at").on(t.createdAt),
+    index("idx_mod_actions_target").on(t.targetType, t.targetId),
+    index("idx_mod_actions_actor").on(t.actorId, t.createdAt)
+  ]
+);
+var siteSettings = pgTable("site_settings", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+});
 
 // src/lib/constants.ts
 var PROJECT_TYPES = ["decomp", "recomp", "port", "mod", "plugin"];
@@ -278,6 +416,7 @@ import { drizzle } from "drizzle-orm/postgres-js";
 // src/lib/env.ts
 import { z } from "zod";
 var optional = z.string().optional().transform((v) => v && v.length > 0 ? v : void 0);
+var flag = z.union([z.literal(""), z.stringbool()]).optional().transform((v) => v === true);
 var envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   DATABASE_URL: z.url(),
@@ -290,11 +429,16 @@ var envSchema = z.object({
   AUTH_GITLAB_SECRET: optional,
   AUTH_DISCORD_ID: optional,
   AUTH_DISCORD_SECRET: optional,
+  AUTH_STEAM_ENABLED: flag,
+  STEAM_WEB_API_KEY: optional,
   EMAIL_SERVER: optional,
   EMAIL_FROM: optional,
   GITHUB_API_TOKEN: optional,
   GITLAB_API_TOKEN: optional,
-  VIRUSTOTAL_API_KEY: optional
+  VIRUSTOTAL_API_KEY: optional,
+  /** Proxies in front of the app that append to X-Forwarded-For; 0 disables IP capture and IP bans. */
+  TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  IP_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90)
 });
 var cached;
 function env() {
@@ -336,6 +480,33 @@ async function runMigrations(databaseUrl, migrationsFolder = "drizzle/migrations
     await client.end();
   }
 }
+
+// src/lib/services/access.ts
+import { and as and3, gt as gt2, isNull as isNull2, lt, or as or2, sql as sql4 } from "drizzle-orm";
+
+// src/lib/services/mutations.ts
+import { and as and2, eq as eq2, gt, inArray, isNotNull, isNull, or, sql as sql3 } from "drizzle-orm";
+
+// src/lib/auth/tiering.ts
+import { z as z2 } from "zod";
+var githubProfile = z2.object({
+  id: z2.union([z2.number(), z2.string()]),
+  login: z2.string(),
+  created_at: z2.string().optional(),
+  public_repos: z2.number().optional()
+});
+var gitlabProfile = z2.object({
+  id: z2.union([z2.number(), z2.string()]),
+  username: z2.string(),
+  created_at: z2.string().optional()
+});
+var discordProfile = z2.object({ id: z2.string(), username: z2.string() });
+var steamProfile = z2.object({
+  steamid: z2.string().regex(/^\d{17}$/),
+  personaname: z2.string().nullish(),
+  customurl: z2.string().nullish(),
+  timecreated: z2.number().int().positive().nullish()
+});
 
 // src/lib/queue/client.ts
 import { Queue } from "bullmq";
@@ -380,16 +551,361 @@ async function enqueueRecalculate(projectId) {
     }
   );
 }
-async function enqueueTelemetrySync(projectId) {
-  await telemetryQueue().add(
-    "sync-repo-telemetry",
-    { projectId },
-    { deduplication: { id: `telemetry:${projectId}`, ttl: 6e4 } }
-  );
+async function enqueueTelemetrySync(projectId, releaseId) {
+  const id = releaseId ? `telemetry:${projectId}:${releaseId}` : `telemetry:${projectId}`;
+  await telemetryQueue().add("sync-repo-telemetry", { projectId }, { deduplication: { id, ttl: 6e4 } });
+}
+
+// src/lib/redis.ts
+import { Redis } from "ioredis";
+
+// src/lib/rateLimit.ts
+var RATE_LIMITS = {
+  search: { limit: 60, windowMs: 6e4 },
+  createProject: { limit: 5, windowMs: 24 * 36e5 },
+  publishRelease: { limit: 20, windowMs: 24 * 36e5 },
+  submitReview: { limit: 10, windowMs: 36e5 },
+  securityReport: { limit: 5, windowMs: 24 * 36e5 },
+  linkFork: { limit: 20, windowMs: 36e5 },
+  steamLogin: { limit: 20, windowMs: 6e5 }
+};
+
+// src/lib/validation/schemas.ts
+import { z as z3 } from "zod";
+function isAllowlistedHttpsUrl(value, hosts) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  return url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && hosts.includes(url.hostname);
+}
+var allowlistedUrl = (hosts, label) => z3.string().trim().max(500).refine((v) => isAllowlistedHttpsUrl(v, hosts), {
+  message: `${label} must be an https URL on ${hosts.join(", ")}`
+});
+var repoUrlSchema = z3.string().trim().max(500).refine(
+  (v) => isAllowlistedHttpsUrl(v, REPO_HOSTS) && new URL(v).pathname.split("/").filter(Boolean).length >= 2,
+  { message: `repo_url must be an https owner/repository URL on ${REPO_HOSTS.join(", ")}` }
+);
+var evidenceUrlSchema = allowlistedUrl(EVIDENCE_HOSTS, "evidence_url");
+var slugSchema = z3.string().min(2).max(140).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase kebab-case");
+var sha256Schema = z3.string().trim().toLowerCase().regex(/^[a-f0-9]{64}$/, "sha256 must be 64 hex characters");
+var ratingSchema = z3.number().min(1).max(5).refine((v) => Number.isInteger(v * 2), { message: "ratings use 0.5 steps" });
+var projectTypeSchema = z3.enum(PROJECT_TYPES);
+var targetOsSchema = z3.enum(TARGET_OS);
+var cpuArchSchema = z3.enum(CPU_ARCH);
+var createProjectSchema = z3.strictObject({
+  gameId: z3.uuid(),
+  parentProjectId: z3.uuid().optional(),
+  slug: slugSchema,
+  name: z3.string().trim().min(2).max(200),
+  summary: z3.string().trim().min(10).max(280),
+  type: projectTypeSchema,
+  repoUrl: repoUrlSchema.optional(),
+  isOpenSource: z3.boolean().default(false),
+  isAssetFree: z3.boolean().default(true),
+  aiAssistedTag: z3.boolean().default(false)
+});
+var createReleaseSchema = z3.strictObject({
+  projectId: z3.uuid(),
+  versionTag: z3.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._+-]+$/, "version tag may only contain letters, digits, . _ + -"),
+  sha256Hash: sha256Schema.optional()
+});
+var createReviewSchema = z3.strictObject({
+  releaseId: z3.uuid(),
+  os: targetOsSchema,
+  arch: cpuArchSchema.default("x86_64"),
+  hardwareNotes: z3.string().trim().max(160).optional(),
+  performanceScore: ratingSchema,
+  originalityScore: ratingSchema,
+  completenessScore: ratingSchema,
+  setupEaseScore: ratingSchema,
+  tags: z3.array(z3.enum(REVIEW_TAGS)).max(3).default([]).refine((t) => new Set(t).size === t.length, { message: "tags must be unique" }),
+  body: z3.string().trim().max(4e3).optional()
+});
+var createSecurityReportSchema = z3.strictObject({
+  releaseId: z3.uuid(),
+  behaviorCategory: z3.enum(SECURITY_BEHAVIORS),
+  evidenceUrl: evidenceUrlSchema,
+  description: z3.string().trim().min(20).max(4e3)
+});
+var MODERATION_OUTCOMES = ["verified_threat", "false_positive", "resolved_in_newer_release"];
+var REPORT_TRANSITIONS = [...MODERATION_OUTCOMES, "pending_verification"];
+var moderateSecurityReportSchema = z3.strictObject({
+  reportId: z3.uuid(),
+  status: z3.enum(REPORT_TRANSITIONS),
+  note: z3.string().trim().max(500).optional()
+});
+var linkForkParentSchema = z3.strictObject({
+  projectId: z3.uuid(),
+  parentProjectId: z3.uuid()
+});
+var csvEnum = (values) => z3.string().optional().transform((v) => v ? v.split(",").filter(Boolean) : []).pipe(z3.array(z3.enum(values)).max(values.length));
+var projectSearchSchema = z3.object({
+  q: z3.string().trim().max(100).optional().default(""),
+  type: csvEnum(PROJECT_TYPES),
+  os: csvEnum(TARGET_OS),
+  hideLowOriginality: z3.enum(["true", "false", "1", "0"]).optional().transform((v) => v === "true" || v === "1"),
+  limit: z3.coerce.number().int().min(1).max(50).default(24)
+});
+var USER_ROLES = ["user", "moderator", "admin"];
+var VERIFICATION_TIERS = [
+  "tier_0_unverified",
+  "tier_1_community",
+  "tier_2_developer",
+  "tier_3_maintainer"
+];
+var FLAG_TARGET_TYPES = ["review", "user", "security_report"];
+var BAN_DURATIONS = ["1d", "7d", "30d", "90d", "permanent", "custom"];
+var DURATION_DAYS = { "1d": 1, "7d": 7, "30d": 30, "90d": 90 };
+var MIN_IPV4_PREFIX = 16;
+var MIN_IPV6_PREFIX = 32;
+var IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+var IPV6 = /^[0-9a-f:]+(:\d+\.\d+\.\d+\.\d+)?$/i;
+function ipVersion(ip) {
+  if (IPV4.test(ip)) return 4;
+  if (IPV6.test(ip) && ip.includes(":") && (ip.match(/::/g) ?? []).length <= 1 && ip.split(":").length <= 8) {
+    return 6;
+  }
+  return 0;
+}
+var cidrSchema = z3.string().trim().toLowerCase().max(64).transform((value, ctx) => {
+  const [ip = "", prefixRaw, ...rest] = value.split("/");
+  const version = ipVersion(ip);
+  if (!version || rest.length > 0) {
+    ctx.addIssue({ code: "custom", message: "Enter an IPv4/IPv6 address or CIDR range." });
+    return z3.NEVER;
+  }
+  const max = version === 4 ? 32 : 128;
+  const min = version === 4 ? MIN_IPV4_PREFIX : MIN_IPV6_PREFIX;
+  const prefix = prefixRaw === void 0 ? max : Number(prefixRaw);
+  if (!/^\d{1,3}$/.test(prefixRaw ?? String(max)) || prefix > max) {
+    ctx.addIssue({ code: "custom", message: `Prefix must be between /${min} and /${max}.` });
+    return z3.NEVER;
+  }
+  if (prefix < min) {
+    ctx.addIssue({ code: "custom", message: `Ranges wider than /${min} are not allowed for IPv${version}.` });
+    return z3.NEVER;
+  }
+  return `${ip}/${prefix}`;
+});
+var optionalNote = (max) => z3.string().trim().max(max).optional().transform((v) => v || void 0);
+var reasonSchema = z3.string().trim().min(3, "Give a reason (3+ characters).").max(500);
+var idList = z3.array(z3.uuid()).min(1).max(100);
+var expiringBan = {
+  duration: z3.enum(BAN_DURATIONS),
+  until: z3.iso.datetime({ offset: true }).optional()
+};
+function resolveExpiry(input, ctx) {
+  if (input.duration === "permanent") return null;
+  if (input.duration === "custom") {
+    const until = input.until ? new Date(input.until) : null;
+    if (!until || Number.isNaN(until.getTime()) || until.getTime() <= Date.now()) {
+      ctx.addIssue({ code: "custom", path: ["until"], message: "Pick an expiry in the future." });
+      return null;
+    }
+    return until;
+  }
+  return new Date(Date.now() + DURATION_DAYS[input.duration] * 864e5);
+}
+var removeReviewSchema = z3.strictObject({ reviewIds: idList, reason: reasonSchema });
+var restoreReviewSchema = z3.strictObject({ reviewIds: idList, note: optionalNote(500) });
+var purgeReviewSchema = z3.strictObject({
+  reviewIds: idList,
+  confirm: z3.literal("PURGE", { message: "Type PURGE to confirm." })
+});
+var flagSchema = z3.strictObject({
+  targetType: z3.enum(FLAG_TARGET_TYPES),
+  targetIds: idList,
+  note: optionalNote(1e3)
+});
+var resolveFlagSchema = z3.strictObject({
+  flagIds: idList,
+  status: z3.enum(["resolved", "dismissed"]),
+  note: optionalNote(1e3)
+});
+var banUserSchema = z3.strictObject({
+  userId: z3.uuid(),
+  reason: reasonSchema,
+  ...expiringBan,
+  removeReviews: z3.boolean().default(false)
+}).transform(({ duration, until, ...rest }, ctx) => ({ ...rest, expiresAt: resolveExpiry({ duration, until }, ctx) }));
+var unbanUserSchema = z3.strictObject({ userId: z3.uuid(), note: optionalNote(500) });
+var ipBanSchema = z3.strictObject({ cidr: cidrSchema, reason: reasonSchema, ...expiringBan }).transform(({ duration, until, ...rest }, ctx) => ({ ...rest, expiresAt: resolveExpiry({ duration, until }, ctx) }));
+var ipUnbanSchema = z3.strictObject({ banId: z3.uuid(), note: optionalNote(500) });
+var setRoleSchema = z3.strictObject({ userId: z3.uuid(), role: z3.enum(USER_ROLES) });
+var siteSettingsSchema = z3.strictObject({
+  readOnlyMode: z3.boolean(),
+  registrationsOpen: z3.boolean(),
+  announcementBanner: z3.string().trim().max(280),
+  minReviewTier: z3.enum(VERIFICATION_TIERS)
+});
+var updateSiteSettingsSchema = siteSettingsSchema.partial();
+var page = z3.coerce.number().int().min(1).max(1e4).catch(1);
+var search = z3.string().trim().max(100).catch("");
+var adminReviewsQuerySchema = z3.object({
+  q: search,
+  status: z3.enum(["visible", "removed", "all"]).catch("visible"),
+  flagged: z3.enum(["1", ""]).catch(""),
+  user: z3.uuid().optional().catch(void 0),
+  page
+});
+var adminReportsQuerySchema = z3.object({
+  q: search,
+  status: z3.enum(["open", "all", "pending_verification", "verified_threat", "resolved_in_newer_release", "false_positive"]).catch("open"),
+  page
+});
+var adminFlagsQuerySchema = z3.object({
+  status: z3.enum(["open", "resolved", "dismissed", "all"]).catch("open"),
+  type: z3.enum([...FLAG_TARGET_TYPES, "all"]).catch("all"),
+  page
+});
+var adminUsersQuerySchema = z3.object({
+  q: search,
+  role: z3.enum([...USER_ROLES, "staff", "all"]).catch("all"),
+  banned: z3.enum(["1", ""]).catch(""),
+  page
+});
+var adminAuditQuerySchema = z3.object({
+  q: search,
+  target: z3.uuid().optional().catch(void 0),
+  page
+});
+var adminIpBansQuerySchema = z3.object({
+  status: z3.enum(["active", "all"]).catch("active"),
+  page
+});
+
+// src/lib/repoUrl.ts
+var SEGMENT = /^[A-Za-z0-9._-]+$/;
+function parseRepoUrl(value) {
+  if (!isAllowlistedHttpsUrl(value, REPO_HOSTS)) return null;
+  const url = new URL(value);
+  const parts = url.pathname.replace(/\.git$/, "").split("/").filter(Boolean);
+  if (parts.length < 2 || !parts.every((p) => SEGMENT.test(p) && p !== "." && p !== "..")) {
+    return null;
+  }
+  const host = url.hostname;
+  if (host === "gitlab.com") {
+    const dash = parts.indexOf("-");
+    const path = dash === -1 ? parts : parts.slice(0, dash);
+    if (path.length < 2) return null;
+    return { host, owner: path.slice(0, -1).join("/"), repo: path.at(-1) };
+  }
+  return { host, owner: parts[0], repo: parts[1] };
+}
+
+// src/lib/scoring/weights.ts
+var TIER_MULTIPLIER = {
+  tier_0_unverified: 0.4,
+  tier_1_community: 1,
+  tier_2_developer: 1.6,
+  tier_3_maintainer: 1.6
+};
+var BOOSTED_TIER_MULTIPLIER = {
+  ...TIER_MULTIPLIER,
+  tier_2_developer: 2,
+  tier_3_maintainer: 2
+};
+var ACCOUNT_AGE_RAMP_DAYS = 180;
+var HELPFULNESS_CAP = 0.25;
+var VERSION_DECAY_LAMBDA = 0.35;
+var MS_PER_DAY = 864e5;
+function accountAgeDays(createdAt, now = /* @__PURE__ */ new Date()) {
+  return Math.max(0, (now.getTime() - createdAt.getTime()) / MS_PER_DAY);
+}
+function accountAgeFactor(ageDays) {
+  return Math.min(1, 0.5 + 0.5 * (Math.max(0, ageDays) / ACCOUNT_AGE_RAMP_DAYS));
+}
+function helpfulnessBonus(helpfulUpvotes) {
+  return Math.min(HELPFULNESS_CAP, 0.05 * Math.log(1 + Math.max(0, helpfulUpvotes)));
+}
+function userTrustWeight(input) {
+  if (input.isProjectMaintainer) return 0;
+  const table = input.boosted ? BOOSTED_TIER_MULTIPLIER : TIER_MULTIPLIER;
+  return table[input.tier] * accountAgeFactor(input.accountAgeDays) + helpfulnessBonus(input.helpfulUpvotes ?? 0);
+}
+function versionDecay(releasesPublishedAfter) {
+  return Math.exp(-VERSION_DECAY_LAMBDA * Math.max(0, releasesPublishedAfter));
+}
+
+// src/lib/auth/permissions.ts
+var PERMISSIONS = [
+  "admin.access",
+  "audit.view",
+  "review.remove",
+  "review.restore",
+  "review.purge",
+  "flag.create",
+  "flag.resolve",
+  "report.moderate",
+  "report.reopen",
+  "user.ban",
+  "user.ban_staff",
+  "ip.view",
+  "ip.ban",
+  "role.grant",
+  "settings.edit"
+];
+var MODERATOR = [
+  "admin.access",
+  "audit.view",
+  "review.remove",
+  "review.restore",
+  "flag.create",
+  "flag.resolve",
+  "report.moderate",
+  "user.ban"
+];
+var GRANTS = {
+  user: /* @__PURE__ */ new Set(),
+  moderator: new Set(MODERATOR),
+  admin: new Set(PERMISSIONS)
+};
+
+// src/lib/services/releases.ts
+import { and, eq, ne } from "drizzle-orm";
+async function publishRelease(db2, input) {
+  return db2.transaction(async (tx) => {
+    const [existing] = await tx.select({ id: projectReleases.id }).from(projectReleases).where(
+      and(
+        eq(projectReleases.projectId, input.projectId),
+        eq(projectReleases.versionTag, input.versionTag)
+      )
+    ).limit(1);
+    if (existing) return null;
+    await tx.update(projectReleases).set({ isLatest: false }).where(and(eq(projectReleases.projectId, input.projectId), eq(projectReleases.isLatest, true)));
+    const [release] = await tx.insert(projectReleases).values({
+      projectId: input.projectId,
+      versionTag: input.versionTag,
+      sha256Hash: input.sha256Hash ?? null,
+      isLatest: true,
+      releasedAt: input.releasedAt ?? /* @__PURE__ */ new Date()
+    }).returning();
+    return release;
+  });
+}
+var CLEAN_SCAN_NOTE = "Cleared by clean VirusTotal scan of a newer release";
+async function resolveThreatsAfterCleanScan(db2, projectId, latestReleaseId) {
+  const rows = await db2.update(securityReports).set({ status: "resolved_in_newer_release", moderatedAt: /* @__PURE__ */ new Date(), moderatorNote: CLEAN_SCAN_NOTE }).where(
+    and(
+      eq(securityReports.projectId, projectId),
+      ne(securityReports.releaseId, latestReleaseId),
+      eq(securityReports.status, "verified_threat")
+    )
+  ).returning({ id: securityReports.id });
+  return rows.length;
+}
+
+// src/lib/services/access.ts
+async function purgeIpEvents(db2, retentionDays) {
+  const rows = await db2.delete(userIpEvents).where(lt(userIpEvents.createdAt, sql4`now() - make_interval(days => ${retentionDays})`)).returning({ id: userIpEvents.id });
+  return rows.length;
 }
 
 // src/worker/jobs/recalculateScores.ts
-import { eq, sql as sql3 } from "drizzle-orm";
+import { and as and4, eq as eq3, isNull as isNull3, sql as sql5 } from "drizzle-orm";
 
 // src/lib/scoring/bayesian.ts
 var PRIOR_MEAN = 3.2;
@@ -413,8 +929,15 @@ var LOW_ORIGINALITY_THRESHOLD = 2.5;
 function slopDampener(originality) {
   return originality < LOW_ORIGINALITY_THRESHOLD ? 0.65 : 1;
 }
+var SIGNAL_WEIGHTS = {
+  performance: 0.35,
+  originality: 0.3,
+  completeness: 0.25,
+  setupEase: 0.1
+};
+var DIMENSIONS = Object.keys(SIGNAL_WEIGHTS);
 function compositeSignalScore(s, sti) {
-  const blended = 0.35 * s.performance + 0.3 * s.originality + 0.25 * s.completeness + 0.1 * s.setupEase;
+  const blended = DIMENSIONS.reduce((sum, d) => sum + SIGNAL_WEIGHTS[d] * s[d], 0);
   return blended * 20 * securityGate(sti) * slopDampener(s.originality);
 }
 function sentimentBadge(signal, totalReviews) {
@@ -451,53 +974,18 @@ function vtModifier(maliciousCount) {
       return 0;
   }
 }
-function flagPenalty(flags, latestReleaseId) {
-  if (!latestReleaseId) return 0;
-  return flags.filter((f) => f.status === "verified_threat" && f.releaseId === latestReleaseId).reduce((sum, f) => sum + 50 * f.reviewerWeight, 0);
+function flagPenalty(flags) {
+  return flags.filter((f) => f.status === "verified_threat").reduce((sum, f) => sum + 50 * f.reviewerWeight, 0);
 }
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 function securityTrustIndex(input) {
   return clamp(
-    sourceBaseline(input) + vtModifier(input.latestVtMaliciousCount) - flagPenalty(input.flags, input.latestReleaseId),
+    sourceBaseline(input) + vtModifier(input.latestVtMaliciousCount) - flagPenalty(input.flags),
     0,
     100
   );
-}
-
-// src/lib/scoring/weights.ts
-var TIER_MULTIPLIER = {
-  tier_0_unverified: 0.4,
-  tier_1_community: 1,
-  tier_2_developer: 1.6,
-  tier_3_maintainer: 1.6
-};
-var BOOSTED_TIER_MULTIPLIER = {
-  ...TIER_MULTIPLIER,
-  tier_2_developer: 2,
-  tier_3_maintainer: 2
-};
-var ACCOUNT_AGE_RAMP_DAYS = 180;
-var HELPFULNESS_CAP = 0.25;
-var VERSION_DECAY_LAMBDA = 0.35;
-var MS_PER_DAY = 864e5;
-function accountAgeDays(createdAt, now = /* @__PURE__ */ new Date()) {
-  return Math.max(0, (now.getTime() - createdAt.getTime()) / MS_PER_DAY);
-}
-function accountAgeFactor(ageDays) {
-  return Math.min(1, 0.5 + 0.5 * (Math.max(0, ageDays) / ACCOUNT_AGE_RAMP_DAYS));
-}
-function helpfulnessBonus(helpfulUpvotes) {
-  return Math.min(HELPFULNESS_CAP, 0.05 * Math.log(1 + Math.max(0, helpfulUpvotes)));
-}
-function userTrustWeight(input) {
-  if (input.isProjectMaintainer) return 0;
-  const table = input.boosted ? BOOSTED_TIER_MULTIPLIER : TIER_MULTIPLIER;
-  return table[input.tier] * accountAgeFactor(input.accountAgeDays) + helpfulnessBonus(input.helpfulUpvotes ?? 0);
-}
-function versionDecay(releasesPublishedAfter) {
-  return Math.exp(-VERSION_DECAY_LAMBDA * Math.max(0, releasesPublishedAfter));
 }
 
 // src/lib/scoring/aggregate.ts
@@ -550,7 +1038,6 @@ function aggregateProject(input) {
     isOpenSource: input.isOpenSource,
     hasCiBuilds: input.hasCiBuilds,
     isAssetFree: input.isAssetFree,
-    latestReleaseId: latest?.id ?? null,
     latestVtMaliciousCount: latest?.vtMaliciousCount,
     flags: input.flags
   });
@@ -577,7 +1064,7 @@ function aggregateProject(input) {
 
 // src/worker/jobs/recalculateScores.ts
 async function recalculateProject(db2, projectId) {
-  const [project] = await db2.select().from(projects).where(eq(projects.id, projectId)).limit(1);
+  const [project] = await db2.select().from(projects).where(eq3(projects.id, projectId)).limit(1);
   if (!project) return null;
   const [releaseRows, reviewRows, flagRows] = await Promise.all([
     db2.select({
@@ -585,7 +1072,7 @@ async function recalculateProject(db2, projectId) {
       releasedAt: projectReleases.releasedAt,
       isLatest: projectReleases.isLatest,
       vtMaliciousCount: projectReleases.vtMaliciousCount
-    }).from(projectReleases).where(eq(projectReleases.projectId, projectId)),
+    }).from(projectReleases).where(eq3(projectReleases.projectId, projectId)),
     db2.select({
       userId: reviews.userId,
       releaseId: reviews.releaseId,
@@ -598,15 +1085,15 @@ async function recalculateProject(db2, projectId) {
       tags: reviews.tags,
       helpfulUpvotes: reviews.helpfulUpvotes,
       tier: users.tier,
-      accountCreatedAt: sql3`COALESCE(${users.oauthAccountCreatedAt}, ${users.createdAt})`.mapWith(
+      accountCreatedAt: sql5`COALESCE(${users.oauthAccountCreatedAt}, ${users.createdAt})`.mapWith(
         (v) => new Date(v)
       )
-    }).from(reviews).innerJoin(users, eq(users.id, reviews.userId)).where(eq(reviews.projectId, projectId)),
+    }).from(reviews).innerJoin(users, eq3(users.id, reviews.userId)).where(and4(eq3(reviews.projectId, projectId), isNull3(reviews.removedAt))),
     db2.select({
       releaseId: securityReports.releaseId,
       status: securityReports.status,
       reviewerWeight: securityReports.reviewerWeight
-    }).from(securityReports).where(eq(securityReports.projectId, projectId))
+    }).from(securityReports).where(eq3(securityReports.projectId, projectId))
   ]);
   const summary = aggregateProject({
     isOpenSource: project.isOpenSource,
@@ -621,137 +1108,24 @@ async function recalculateProject(db2, projectId) {
     flags: flagRows
   });
   const values = { ...summary, updatedAt: /* @__PURE__ */ new Date() };
-  await db2.insert(projectScoreSummaries).values({ projectId, ...values }).onConflictDoUpdate({ target: projectScoreSummaries.projectId, set: values });
+  const snapshot = {
+    compositeSignalScore: summary.compositeSignalScore,
+    securityTrustIndex: summary.securityTrustIndex,
+    totalReviews: summary.totalReviews
+  };
+  await db2.transaction(async (tx) => {
+    await tx.insert(projectScoreSummaries).values({ projectId, ...values }).onConflictDoUpdate({ target: projectScoreSummaries.projectId, set: values });
+    await tx.insert(projectScoreHistory).values({ projectId, day: sql5`(now() AT TIME ZONE 'UTC')::date`, ...snapshot }).onConflictDoUpdate({
+      target: [projectScoreHistory.projectId, projectScoreHistory.day],
+      set: { ...snapshot, recordedAt: sql5`now()` }
+    });
+  });
   return summary;
 }
 
 // src/worker/jobs/syncRepoTelemetry.ts
-import { and as and2, desc, eq as eq3, isNotNull } from "drizzle-orm";
-import { z as z3 } from "zod";
-
-// src/lib/validation/schemas.ts
-import { z as z2 } from "zod";
-function isAllowlistedHttpsUrl(value, hosts) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    return false;
-  }
-  return url.protocol === "https:" && url.username === "" && url.password === "" && url.port === "" && hosts.includes(url.hostname);
-}
-var allowlistedUrl = (hosts, label) => z2.string().trim().max(500).refine((v) => isAllowlistedHttpsUrl(v, hosts), {
-  message: `${label} must be an https URL on ${hosts.join(", ")}`
-});
-var repoUrlSchema = z2.string().trim().max(500).refine(
-  (v) => isAllowlistedHttpsUrl(v, REPO_HOSTS) && new URL(v).pathname.split("/").filter(Boolean).length >= 2,
-  { message: `repo_url must be an https owner/repository URL on ${REPO_HOSTS.join(", ")}` }
-);
-var evidenceUrlSchema = allowlistedUrl(EVIDENCE_HOSTS, "evidence_url");
-var slugSchema = z2.string().min(2).max(140).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "slug must be lowercase kebab-case");
-var sha256Schema = z2.string().trim().toLowerCase().regex(/^[a-f0-9]{64}$/, "sha256 must be 64 hex characters");
-var ratingSchema = z2.number().min(1).max(5).refine((v) => Number.isInteger(v * 2), { message: "ratings use 0.5 steps" });
-var projectTypeSchema = z2.enum(PROJECT_TYPES);
-var targetOsSchema = z2.enum(TARGET_OS);
-var cpuArchSchema = z2.enum(CPU_ARCH);
-var createProjectSchema = z2.strictObject({
-  gameId: z2.uuid(),
-  parentProjectId: z2.uuid().optional(),
-  slug: slugSchema,
-  name: z2.string().trim().min(2).max(200),
-  summary: z2.string().trim().min(10).max(280),
-  type: projectTypeSchema,
-  repoUrl: repoUrlSchema.optional(),
-  isOpenSource: z2.boolean().default(false),
-  isAssetFree: z2.boolean().default(true),
-  aiAssistedTag: z2.boolean().default(false)
-});
-var createReleaseSchema = z2.strictObject({
-  projectId: z2.uuid(),
-  versionTag: z2.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._+-]+$/, "version tag may only contain letters, digits, . _ + -"),
-  sha256Hash: sha256Schema.optional()
-});
-var createReviewSchema = z2.strictObject({
-  releaseId: z2.uuid(),
-  os: targetOsSchema,
-  arch: cpuArchSchema.default("x86_64"),
-  hardwareNotes: z2.string().trim().max(160).optional(),
-  performanceScore: ratingSchema,
-  originalityScore: ratingSchema,
-  completenessScore: ratingSchema,
-  setupEaseScore: ratingSchema,
-  tags: z2.array(z2.enum(REVIEW_TAGS)).max(3).default([]).refine((t) => new Set(t).size === t.length, { message: "tags must be unique" }),
-  body: z2.string().trim().max(4e3).optional()
-});
-var createSecurityReportSchema = z2.strictObject({
-  releaseId: z2.uuid(),
-  behaviorCategory: z2.enum(SECURITY_BEHAVIORS),
-  evidenceUrl: evidenceUrlSchema,
-  description: z2.string().trim().min(20).max(4e3)
-});
-var linkForkParentSchema = z2.strictObject({
-  projectId: z2.uuid(),
-  parentProjectId: z2.uuid()
-});
-var csvEnum = (values) => z2.string().optional().transform((v) => v ? v.split(",").filter(Boolean) : []).pipe(z2.array(z2.enum(values)).max(values.length));
-var projectSearchSchema = z2.object({
-  q: z2.string().trim().max(100).optional().default(""),
-  type: csvEnum(PROJECT_TYPES),
-  os: csvEnum(TARGET_OS),
-  hideLowOriginality: z2.enum(["true", "false", "1", "0"]).optional().transform((v) => v === "true" || v === "1"),
-  limit: z2.coerce.number().int().min(1).max(50).default(24)
-});
-
-// src/lib/repoUrl.ts
-var SEGMENT = /^[A-Za-z0-9._-]+$/;
-function parseRepoUrl(value) {
-  if (!isAllowlistedHttpsUrl(value, REPO_HOSTS)) return null;
-  const url = new URL(value);
-  const parts = url.pathname.replace(/\.git$/, "").split("/").filter(Boolean);
-  if (parts.length < 2 || !parts.every((p) => SEGMENT.test(p) && p !== "." && p !== "..")) {
-    return null;
-  }
-  const host = url.hostname;
-  if (host === "gitlab.com") {
-    const dash = parts.indexOf("-");
-    const path = dash === -1 ? parts : parts.slice(0, dash);
-    if (path.length < 2) return null;
-    return { host, owner: path.slice(0, -1).join("/"), repo: path.at(-1) };
-  }
-  return { host, owner: parts[0], repo: parts[1] };
-}
-
-// src/lib/services/releases.ts
-import { and, eq as eq2, inArray, ne } from "drizzle-orm";
-async function publishRelease(db2, input) {
-  return db2.transaction(async (tx) => {
-    const [existing] = await tx.select({ id: projectReleases.id }).from(projectReleases).where(
-      and(
-        eq2(projectReleases.projectId, input.projectId),
-        eq2(projectReleases.versionTag, input.versionTag)
-      )
-    ).limit(1);
-    if (existing) return null;
-    await tx.update(projectReleases).set({ isLatest: false }).where(and(eq2(projectReleases.projectId, input.projectId), eq2(projectReleases.isLatest, true)));
-    const [release] = await tx.insert(projectReleases).values({
-      projectId: input.projectId,
-      versionTag: input.versionTag,
-      sha256Hash: input.sha256Hash ?? null,
-      isLatest: true,
-      releasedAt: input.releasedAt ?? /* @__PURE__ */ new Date()
-    }).returning();
-    await tx.update(securityReports).set({ status: "resolved_in_newer_release" }).where(
-      and(
-        eq2(securityReports.projectId, input.projectId),
-        ne(securityReports.releaseId, release.id),
-        inArray(securityReports.status, ["pending_verification", "verified_threat"])
-      )
-    );
-    return release;
-  });
-}
-
-// src/worker/jobs/syncRepoTelemetry.ts
+import { and as and5, desc, eq as eq4, isNotNull as isNotNull2 } from "drizzle-orm";
+import { z as z4 } from "zod";
 var TIMEOUT_MS = 1e4;
 async function getJson(url, schema, headers) {
   const res = await fetch(url, {
@@ -763,9 +1137,9 @@ async function getJson(url, schema, headers) {
   if (!res.ok) throw new Error(`GET ${new URL(url).host} failed: ${res.status}`);
   return schema.parse(await res.json());
 }
-var isoDate = z3.string().transform((s) => new Date(s));
-var releaseShape = z3.object({
-  tag_name: z3.string().max(64),
+var isoDate = z4.string().transform((s) => new Date(s));
+var releaseShape = z4.object({
+  tag_name: z4.string().max(64),
   published_at: isoDate.nullable().optional()
 });
 async function fetchGitHub(ref) {
@@ -774,8 +1148,8 @@ async function fetchGitHub(ref) {
   if (token) headers.Authorization = `Bearer ${token}`;
   const base = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
   const [repo, workflows, release] = await Promise.all([
-    getJson(base, z3.object({ pushed_at: isoDate.nullable(), license: z3.object({}).loose().nullable() }), headers),
-    getJson(`${base}/actions/workflows?per_page=1`, z3.object({ total_count: z3.number() }), headers),
+    getJson(base, z4.object({ pushed_at: isoDate.nullable(), license: z4.object({}).loose().nullable() }), headers),
+    getJson(`${base}/actions/workflows?per_page=1`, z4.object({ total_count: z4.number() }), headers),
     getJson(`${base}/releases/latest`, releaseShape, headers)
   ]);
   return {
@@ -791,10 +1165,10 @@ async function fetchGitLab(ref) {
   const base = `https://gitlab.com/api/v4/projects/${encodeURIComponent(`${ref.owner}/${ref.repo}`)}`;
   const repo = await getJson(
     `${base}?license=true`,
-    z3.object({
+    z4.object({
       last_activity_at: isoDate.nullable(),
-      default_branch: z3.string().nullable().optional(),
-      license: z3.object({}).loose().nullable().optional()
+      default_branch: z4.string().nullable().optional(),
+      license: z4.object({}).loose().nullable().optional()
     }),
     headers
   );
@@ -802,12 +1176,12 @@ async function fetchGitLab(ref) {
   const [ciFile, releases] = await Promise.all([
     repo.default_branch ? getJson(
       `${base}/repository/files/${encodeURIComponent(".gitlab-ci.yml")}?ref=${encodeURIComponent(repo.default_branch)}`,
-      z3.object({ file_name: z3.string() }),
+      z4.object({ file_name: z4.string() }),
       headers
     ) : null,
     getJson(
       `${base}/releases?per_page=1`,
-      z3.array(z3.object({ tag_name: z3.string().max(64), released_at: isoDate.nullable().optional() })),
+      z4.array(z4.object({ tag_name: z4.string().max(64), released_at: isoDate.nullable().optional() })),
       headers
     )
   ]);
@@ -822,10 +1196,10 @@ async function fetchGitLab(ref) {
 async function fetchCodeberg(ref) {
   const base = `https://codeberg.org/api/v1/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
   const [repo, release, woodpecker, forgejo] = await Promise.all([
-    getJson(base, z3.object({ updated_at: isoDate.nullable() }), {}),
+    getJson(base, z4.object({ updated_at: isoDate.nullable() }), {}),
     getJson(`${base}/releases/latest`, releaseShape, {}),
-    getJson(`${base}/contents/.woodpecker.yml`, z3.object({ name: z3.string() }), {}),
-    getJson(`${base}/contents/.forgejo/workflows`, z3.array(z3.object({ name: z3.string() })), {})
+    getJson(`${base}/contents/.woodpecker.yml`, z4.object({ name: z4.string() }), {}),
+    getJson(`${base}/contents/.forgejo/workflows`, z4.array(z4.object({ name: z4.string() })), {})
   ]);
   return {
     lastCommitAt: repo?.updated_at ?? null,
@@ -834,10 +1208,10 @@ async function fetchCodeberg(ref) {
     latestRelease: release ? { tag: release.tag_name, publishedAt: release.published_at ?? /* @__PURE__ */ new Date() } : null
   };
 }
-var vtResponse = z3.object({
-  data: z3.object({
-    attributes: z3.object({
-      last_analysis_stats: z3.record(z3.string(), z3.number())
+var vtResponse = z4.object({
+  data: z4.object({
+    attributes: z4.object({
+      last_analysis_stats: z4.record(z4.string(), z4.number())
     })
   })
 });
@@ -853,7 +1227,7 @@ async function lookupVirusTotal(sha256) {
   return { malicious: stats.malicious ?? 0, total };
 }
 async function syncRepoTelemetry(db2, projectId) {
-  const [project] = await db2.select().from(projects).where(eq3(projects.id, projectId)).limit(1);
+  const [project] = await db2.select().from(projects).where(eq4(projects.id, projectId)).limit(1);
   if (!project) return { changed: false };
   let changed = false;
   const ref = project.repoUrl ? parseRepoUrl(project.repoUrl) : null;
@@ -865,7 +1239,7 @@ async function syncRepoTelemetry(db2, projectId) {
     if (t.isOpenSource !== null && t.isOpenSource !== project.isOpenSource) patch.isOpenSource = t.isOpenSource;
     if (t.hasCiBuilds !== null && t.hasCiBuilds !== project.hasCiBuilds) patch.hasCiBuilds = t.hasCiBuilds;
     if (Object.keys(patch).length > 0) {
-      await db2.update(projects).set(patch).where(eq3(projects.id, projectId));
+      await db2.update(projects).set(patch).where(eq4(projects.id, projectId));
       changed ||= patch.isOpenSource !== void 0 || patch.hasCiBuilds !== void 0;
     }
     if (t.latestRelease) {
@@ -878,16 +1252,19 @@ async function syncRepoTelemetry(db2, projectId) {
     }
   }
   const [latest] = await db2.select().from(projectReleases).where(
-    and2(
-      eq3(projectReleases.projectId, projectId),
-      eq3(projectReleases.isLatest, true),
-      isNotNull(projectReleases.sha256Hash)
+    and5(
+      eq4(projectReleases.projectId, projectId),
+      eq4(projectReleases.isLatest, true),
+      isNotNull2(projectReleases.sha256Hash)
     )
   ).orderBy(desc(projectReleases.releasedAt)).limit(1);
   if (latest?.sha256Hash) {
     const vt = await lookupVirusTotal(latest.sha256Hash);
     if (vt && vt.malicious !== latest.vtMaliciousCount) {
-      await db2.update(projectReleases).set({ vtMaliciousCount: vt.malicious, vtTotalEngines: vt.total }).where(eq3(projectReleases.id, latest.id));
+      await db2.update(projectReleases).set({ vtMaliciousCount: vt.malicious, vtTotalEngines: vt.total }).where(eq4(projectReleases.id, latest.id));
+      changed = true;
+    }
+    if (vt?.malicious === 0 && await resolveThreatsAfterCleanScan(db2, projectId, latest.id) > 0) {
       changed = true;
     }
   }
@@ -896,6 +1273,7 @@ async function syncRepoTelemetry(db2, projectId) {
 
 // src/worker/index.ts
 var SWEEP_EVERY_MS = 6 * 60 * 60 * 1e3;
+var PURGE_IP_EVERY_MS = 24 * 60 * 60 * 1e3;
 async function main() {
   if (process.env.RUN_MIGRATIONS !== "false") {
     await runMigrations(env().DATABASE_URL);
@@ -912,8 +1290,11 @@ async function main() {
   const telemetry = new Worker(
     TELEMETRY_QUEUE,
     async (job) => {
+      if (job.data.purgeIpEvents) {
+        return { purged: await purgeIpEvents(db(), env().IP_RETENTION_DAYS) };
+      }
       if (job.data.sweep) {
-        const rows = await db().select({ id: projects.id }).from(projects).where(isNotNull2(projects.repoUrl));
+        const rows = await db().select({ id: projects.id }).from(projects).where(isNotNull3(projects.repoUrl));
         for (const { id } of rows) await enqueueTelemetrySync(id);
         return { queued: rows.length };
       }
@@ -929,6 +1310,11 @@ async function main() {
     "telemetry-sweep",
     { every: SWEEP_EVERY_MS },
     { name: "telemetry-sweep", data: { sweep: true } }
+  );
+  await telemetryQueue().upsertJobScheduler(
+    "purge-ip-events",
+    { every: PURGE_IP_EVERY_MS },
+    { name: "purge-ip-events", data: { purgeIpEvents: true } }
   );
   for (const w of [scores, telemetry]) {
     w.on("failed", (job, err) => console.error(`[worker] ${w.name}#${job?.id} failed:`, err.message));

@@ -5,8 +5,10 @@ import {
   boolean,
   char,
   check,
+  cidr,
   date,
   index,
+  inet,
   integer,
   jsonb,
   numeric,
@@ -33,6 +35,9 @@ export const verificationTier = pgEnum("verification_tier", [
 
 export type VerificationTier = (typeof verificationTier.enumValues)[number];
 
+export const userRole = pgEnum("user_role", ["user", "moderator", "admin"]);
+export type UserRole = (typeof userRole.enumValues)[number];
+
 export const users = pgTable(
   "users",
   {
@@ -50,7 +55,7 @@ export const users = pgTable(
     reputationScore: numeric("reputation_score", { precision: 6, scale: 2, mode: "number" })
       .notNull()
       .default(0),
-    isModerator: boolean("is_moderator").notNull().default(false),
+    role: userRole("role").notNull().default("user"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Auth.js adapter columns
     name: text("name"),
@@ -211,11 +216,17 @@ export const reviews = pgTable(
     baseWeight: numeric("base_weight", { precision: 4, scale: 3, mode: "number" }).notNull(),
     helpfulUpvotes: integer("helpful_upvotes").notNull().default(0),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Soft delete: removed reviews are hidden from the site and excluded from scoring.
+    removedAt: timestamp("removed_at", { withTimezone: true }),
+    removedBy: uuid("removed_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
+    removalReason: varchar("removal_reason", { length: 500 }),
   },
   (t) => [
     unique("reviews_release_user_unique").on(t.releaseId, t.userId),
     index("idx_reviews_project_os").on(t.projectId, t.os),
     index("idx_reviews_created_at").on(t.createdAt),
+    index("idx_reviews_visible_project").on(t.projectId).where(sql`${t.removedAt} IS NULL`),
+    index("idx_reviews_user").on(t.userId),
     check("reviews_performance_range", sql`${t.performanceScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_originality_range", sql`${t.originalityScore} BETWEEN 1.0 AND 5.0`),
     check("reviews_completeness_range", sql`${t.completenessScore} BETWEEN 1.0 AND 5.0`),
@@ -312,3 +323,114 @@ export const projectScoreHistory = pgTable(
   },
   (t) => [primaryKey({ columns: [t.projectId, t.day] })],
 );
+
+// ============================================================================
+// 7. MODERATION: FLAGS, BANS, IP TRAIL, AUDIT LOG, SITE SETTINGS
+// ============================================================================
+export const flagTargetType = pgEnum("flag_target_type", ["review", "user", "security_report"]);
+export type FlagTargetType = (typeof flagTargetType.enumValues)[number];
+export const flagStatus = pgEnum("flag_status", ["open", "resolved", "dismissed"]);
+export type FlagStatus = (typeof flagStatus.enumValues)[number];
+
+export const moderationFlags = pgTable(
+  "moderation_flags",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    targetType: flagTargetType("target_type").notNull(),
+    targetId: uuid("target_id").notNull(),
+    note: varchar("note", { length: 1000 }),
+    status: flagStatus("status").notNull().default("open"),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolutionNote: varchar("resolution_note", { length: 1000 }),
+  },
+  (t) => [
+    index("idx_flags_status").on(t.status, t.createdAt),
+    index("idx_flags_target").on(t.targetType, t.targetId),
+  ],
+);
+
+export const userBans = pgTable(
+  "user_bans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Null means permanent. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("idx_user_bans_user").on(t.userId, t.createdAt)],
+);
+
+export const ipBans = pgTable(
+  "ip_bans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    cidr: cidr("cidr").notNull(),
+    reason: varchar("reason", { length: 500 }).notNull(),
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    revokedBy: uuid("revoked_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [index("idx_ip_bans_cidr").using("gist", t.cidr.op("inet_ops"))],
+);
+
+export const ipEvent = pgEnum("ip_event", ["sign_in", "review", "security_report", "project", "release"]);
+export type IpEvent = (typeof ipEvent.enumValues)[number];
+
+/** Raw client IPs, purged after IP_RETENTION_DAYS by the worker. */
+export const userIpEvents = pgTable(
+  "user_ip_events",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ip: inet("ip").notNull(),
+    event: ipEvent("event").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ip_events_user").on(t.userId, t.createdAt),
+    index("idx_ip_events_ip").using("gist", t.ip.op("inet_ops")),
+    index("idx_ip_events_created_at").on(t.createdAt),
+  ],
+);
+
+/** Append-only audit log of every staff action. */
+export const moderationActions = pgTable(
+  "moderation_actions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    actorId: uuid("actor_id").references(() => users.id, { onDelete: "set null" }),
+    action: varchar("action", { length: 48 }).notNull(),
+    targetType: varchar("target_type", { length: 32 }).notNull(),
+    targetId: uuid("target_id"),
+    note: varchar("note", { length: 1000 }),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    ip: inet("ip"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_mod_actions_created_at").on(t.createdAt),
+    index("idx_mod_actions_target").on(t.targetType, t.targetId),
+    index("idx_mod_actions_actor").on(t.actorId, t.createdAt),
+  ],
+);
+
+export const siteSettings = pgTable("site_settings", {
+  key: varchar("key", { length: 64 }).primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id, { onDelete: "set null" }),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

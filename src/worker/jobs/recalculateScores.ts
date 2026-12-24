@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   projectReleases,
   projects,
@@ -51,7 +51,7 @@ export async function recalculateProject(
       })
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
-      .where(eq(reviews.projectId, projectId)),
+      .where(and(eq(reviews.projectId, projectId), isNull(reviews.removedAt))),
     db
       .select({
         releaseId: securityReports.releaseId,

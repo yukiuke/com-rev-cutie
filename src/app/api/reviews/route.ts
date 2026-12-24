@@ -14,7 +14,7 @@ const bodySchema = z.discriminatedUnion("kind", [
 
 export async function POST(req: Request) {
   try {
-    const actor = await requireActor();
+    const actor = await requireActor(req);
     const body = await readJson(req, bodySchema);
     if (body.kind === "review") {
       const review = await submitReview(db(), actor, body.data);

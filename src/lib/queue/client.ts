@@ -9,6 +9,8 @@ export interface RecalculateJobData {
 export interface TelemetryJobData {
   projectId?: string;
   sweep?: boolean;
+  /** Daily maintenance: delete IP events older than IP_RETENTION_DAYS. */
+  purgeIpEvents?: boolean;
 }
 
 export function queueConnection(): ConnectionOptions {

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
 import {
   games,
   projectReleases,
@@ -7,7 +7,6 @@ import {
   projectScoreSummaries,
   projectType,
   reviews,
-  securityReports,
   users,
   verificationTier,
   type OsBreakdown,
@@ -209,6 +208,7 @@ async function getPulseDistributions() {
       LEFT JOIN ${reviews} r
         ON r.created_at >= d.day AT TIME ZONE 'UTC'
        AND r.created_at < (d.day + INTERVAL '1 day') AT TIME ZONE 'UTC'
+       AND r.removed_at IS NULL
       GROUP BY d.day
       ORDER BY d.day
     `),
@@ -256,10 +256,10 @@ export async function getEcosystemPulse(): Promise<EcosystemPulse> {
   }>(sql`
     SELECT
       (SELECT COUNT(*)::int FROM ${projects}) AS projects,
-      (SELECT COUNT(*)::int FROM ${reviews}) AS reviews,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.removedAt} IS NULL) AS reviews,
       (SELECT COUNT(*)::int FROM ${users} WHERE ${users.tier} IN ('tier_2_developer', 'tier_3_maintainer')) AS verified_developers,
       (SELECT AVG(${projectScoreSummaries.securityTrustIndex})::float FROM ${projectScoreSummaries}) AS avg_trust_index,
-      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days') AS reviews_this_week,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days' AND ${reviews.removedAt} IS NULL) AS reviews_this_week,
       (SELECT COUNT(*)::int FROM ${projects} WHERE ${projects.parentProjectId} IS NOT NULL) AS forks
   `),
     getPulseDistributions(),
@@ -426,7 +426,7 @@ export async function getProjectDetail(slug: string) {
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
       .innerJoin(projectReleases, eq(projectReleases.id, reviews.releaseId))
-      .where(eq(reviews.projectId, project.id))
+      .where(and(eq(reviews.projectId, project.id), isNull(reviews.removedAt)))
       .orderBy(desc(reviews.helpfulUpvotes), desc(reviews.createdAt))
       .limit(200),
     getLineage(project.id),
@@ -454,37 +454,6 @@ export async function getProjectDetail(slug: string) {
 
 export type ProjectDetail = NonNullable<Awaited<ReturnType<typeof getProjectDetail>>>;
 
-export async function listModerationQueue() {
-  return db()
-    .select({
-      id: securityReports.id,
-      status: securityReports.status,
-      behaviorCategory: securityReports.behaviorCategory,
-      evidenceUrl: securityReports.evidenceUrl,
-      description: securityReports.description,
-      reviewerWeight: securityReports.reviewerWeight,
-      moderatorNote: securityReports.moderatorNote,
-      moderatedAt: securityReports.moderatedAt,
-      createdAt: securityReports.createdAt,
-      reporterId: securityReports.reporterId,
-      reporterUsername: users.username,
-      reporterTier: users.tier,
-      projectSlug: projects.slug,
-      projectName: projects.name,
-      maintainerUserId: projects.maintainerUserId,
-      versionTag: projectReleases.versionTag,
-      releaseIsLatest: projectReleases.isLatest,
-    })
-    .from(securityReports)
-    .innerJoin(projects, eq(projects.id, securityReports.projectId))
-    .innerJoin(projectReleases, eq(projectReleases.id, securityReports.releaseId))
-    .innerJoin(users, eq(users.id, securityReports.reporterId))
-    .where(inArray(securityReports.status, ["pending_verification", "verified_threat"]))
-    .orderBy(securityReports.createdAt)
-    .limit(500);
-}
-
-export type ModerationQueueItem = Awaited<ReturnType<typeof listModerationQueue>>[number];
 
 export async function listProjectOptions() {
   return db()

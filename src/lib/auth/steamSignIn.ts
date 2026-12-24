@@ -3,6 +3,8 @@ import { and, eq } from "drizzle-orm";
 import type { Redis } from "ioredis";
 import { accounts, users } from "@db/schema";
 import type { Database } from "@/lib/db";
+import { recordIpEvent } from "@/lib/services/access";
+import { loadActiveBan } from "@/lib/services/mutations";
 import { applySignIn } from "./applySignIn";
 import { createDatabaseSession } from "./session";
 import {
@@ -16,7 +18,14 @@ import {
   type SteamCallbackParams,
 } from "./steam";
 
-export type SteamSignInErrorCode = SteamAssertionError | "bad_state" | "replayed_nonce" | "not_verified" | "already_linked";
+export type SteamSignInErrorCode =
+  | SteamAssertionError
+  | "bad_state"
+  | "replayed_nonce"
+  | "not_verified"
+  | "already_linked"
+  | "banned"
+  | "registrations_closed";
 
 export class SteamSignInError extends Error {
   constructor(public readonly code: SteamSignInErrorCode) {
@@ -31,6 +40,10 @@ export interface SteamSignInInput {
   /** User already signed in via another provider; Steam gets linked to them. */
   currentUserId: string | null;
   steamApiKey?: string;
+  /** When false, unknown Steam accounts can't create a new user (linking still works). */
+  registrationsOpen?: boolean;
+  /** Trusted client IP, recorded for moderation. */
+  ip?: string | null;
   fetchImpl?: FetchLike;
   now?: number;
 }
@@ -45,6 +58,7 @@ async function resolveUser(
   steamId: string,
   currentUserId: string | null,
   name: string | null,
+  registrationsOpen: boolean,
 ): Promise<string> {
   return db.transaction(async (tx) => {
     const [linked] = await tx
@@ -59,6 +73,7 @@ async function resolveUser(
 
     let userId = currentUserId;
     if (!userId) {
+      if (!registrationsOpen) throw new SteamSignInError("registrations_closed");
       const [created] = await tx.insert(users).values({ name }).returning({ id: users.id });
       userId = created!.id;
     }
@@ -100,7 +115,14 @@ export async function completeSteamSignIn(
     ? await fetchSteamProfile(assertion.steamId, input.steamApiKey, input.fetchImpl)
     : null;
 
-  const userId = await resolveUser(db, assertion.steamId, input.currentUserId, steamProfile?.personaName ?? null);
+  const userId = await resolveUser(
+    db,
+    assertion.steamId,
+    input.currentUserId,
+    steamProfile?.personaName ?? null,
+    input.registrationsOpen ?? true,
+  );
+  if (await loadActiveBan(db, userId)) throw new SteamSignInError("banned");
   await applySignIn(
     db,
     userId,
@@ -113,6 +135,7 @@ export async function completeSteamSignIn(
     },
     undefined,
   );
+  await recordIpEvent(db, userId, input.ip, "sign_in");
   const session = await createDatabaseSession(db, userId);
   return { userId, ...session };
 }

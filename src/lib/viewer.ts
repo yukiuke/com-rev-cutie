@@ -10,7 +10,7 @@ export const getViewer = cache(async (): Promise<ViewerSession | null> => {
       id: session.user.id,
       username: session.user.username,
       tier: session.user.tier,
-      isModerator: session.user.isModerator === true,
+      role: session.user.role ?? "user",
     };
   } catch {
     return null;

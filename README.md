@@ -86,7 +86,8 @@ The web app never computes scores during a request. Every review, release, or se
 The worker also:
 
 - applies pending migrations on startup, unless `RUN_MIGRATIONS=false` is set;
-- schedules a repository and VirusTotal telemetry sweep every 6 hours.
+- schedules a repository and VirusTotal telemetry sweep every 6 hours;
+- deletes recorded client IPs older than `IP_RETENTION_DAYS` (default 90) once a day.
 
 ## Flow 3: Signing in locally
 
@@ -99,14 +100,19 @@ podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
   -c "UPDATE users SET tier = 'tier_2_developer' WHERE email = 'you@example.com';"
 ```
 
-Moderators review security reports at `/moderation`. There's no UI for granting the role; set it in the database the same way, and it applies on the next page load:
+Staff work in the admin panel at `/admin`. There are two staff roles:
+
+- **Moderators** can remove and restore reviews, flag reviews, users and security reports with notes, work the flag queue, moderate security reports, and ban regular users.
+- **Admins** can do all of that, plus grant and revoke roles, ban staff, add and lift IP bans, permanently purge reviews, and edit site settings.
+
+Bootstrap the first admin in the database; after that, roles are managed from **Admin → Users**:
 
 ```bash
 podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
-  -c "UPDATE users SET is_moderator = true WHERE email = 'you@example.com';"
+  -c "UPDATE users SET role = 'admin' WHERE email = 'you@example.com';"
 ```
 
-A moderator can't review reports against a project they maintain, or reports they filed. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index.
+Staff can't act on their own content or account, or on reviews and reports for projects they maintain. Every staff action is written to the audit log (**Admin → Audit log**). Press `?` in the panel for keyboard shortcuts, and `Ctrl K` to jump to any user or project. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index, and for IP capture.
 
 To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`. Steam needs no registration: set `AUTH_STEAM_ENABLED=true` in `.env` and restart the dev server. Steam accepts `localhost` as the return address.
 

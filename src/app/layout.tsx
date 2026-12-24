@@ -1,7 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import { SiteFooter } from "@/components/SiteFooter";
 import { SiteHeader } from "@/components/SiteHeader";
+import { SiteNotice } from "@/components/SiteNotice";
 import { UserContextProvider } from "@/components/providers/UserContextProvider";
+import { getSiteSettings } from "@/lib/settings";
+import { DEFAULT_SITE_SETTINGS } from "@/lib/validation/schemas";
 import { getViewer } from "@/lib/viewer";
 import "./globals.css";
 
@@ -19,12 +22,13 @@ export const viewport: Viewport = {
 };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const viewer = await getViewer();
+  const [viewer, settings] = await Promise.all([getViewer(), getSiteSettings().catch(() => DEFAULT_SITE_SETTINGS)]);
   return (
     <html lang="en">
       <body className="flex min-h-dvh flex-col font-sans antialiased">
         <UserContextProvider session={viewer}>
           <SiteHeader session={viewer} />
+          <SiteNotice banner={settings.announcementBanner} readOnly={settings.readOnlyMode} />
           {children}
           <SiteFooter />
         </UserContextProvider>
