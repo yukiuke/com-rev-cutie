@@ -114,7 +114,7 @@ podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
 
 Moderators and admins can also manage the game list at **Admin → Games**: fix titles and platforms, link Wikidata and IGDB IDs, and add homebrew by hand. Only admins can merge duplicate games.
 
-Staff can't act on their own content or account, or on reviews and reports for projects they maintain. Every staff action is written to the audit log (**Admin → Audit log**). Press `?` in the panel for keyboard shortcuts, and `Ctrl K` to jump to any user or project. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index, and for IP capture.
+Staff can't act on their own content or account, or on reviews and reports for projects they maintain. Every staff action is written to the audit log (**Admin → Audit log**). Press `?` in the panel for keyboard shortcuts, and `Ctrl K` to jump to any user or project. New staff should read [ADMIN-README.md](ADMIN-README.md), a guide to every panel page and to what the panel records and exposes. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index, and for IP capture.
 
 To test real OAuth sign-in, configure a provider (see [Authentication providers](#authentication-providers)) with the callback URL pointing at `http://localhost:3000`. Steam needs no registration: set `AUTH_STEAM_ENABLED=true` in `.env` and restart the dev server. Steam accepts `localhost` as the return address.
 

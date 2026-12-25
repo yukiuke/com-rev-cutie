@@ -187,6 +187,27 @@ Permissions per role live in `src/lib/auth/permissions.ts`; services check them 
 - Moderators can't ban or unban staff, or change roles. Nobody can change their own role, and the last admin can't be demoted (the check locks admin rows).
 - Each action writes an append-only `moderation_actions` row (actor, action, target, note, before/after metadata, actor IP) in the same transaction as the change. Purging a review stores a full snapshot of it there.
 
+For a walkthrough of the panel aimed at new staff, see [ADMIN-README.md](ADMIN-README.md).
+
+### What the audit log covers
+
+`audit(tx, actor, …)` records the acting user's ID, not their role, so moderator and admin actions are logged identically. Moderators have `audit.view`, and `listAuditLog` doesn't filter by role, so every staff member sees every entry, including admins' actions. These are the actions available to moderators:
+
+| Moderator action | Audit entry |
+| --- | --- |
+| Remove or restore a review | `review.remove`, `review.restore` |
+| Flag a review, user or security report | `flag.create` |
+| Resolve or dismiss flags | `flag.resolve`, `flag.dismiss` |
+| Moderate a security report | `report.<status>` |
+| Ban or unban a regular user | `user.ban`, `user.unban` |
+| Add or edit a game | `game.create`, `game.update` |
+
+Admin-only actions are logged the same way: `review.purge`, `report.reopen`, `role.set`, `ip.ban`, `ip.unban`, `settings.update`, `game.merge`, and bans of staff accounts.
+
+Not logged: changes made directly in the database (including bootstrapping the first admin), automatic clean-scan resolution, and score recalculation. The actor IP on each row is stored but never shown in the panel, and unlike `user_ip_events` it isn't removed by the `IP_RETENTION_DAYS` purge. Rows outlive deleted staff accounts (`actor_id` is set to null).
+
+**Exposure gap:** `ip.view` is admin-only, but `AuditList` (`src/components/admin/AuditList.tsx`) renders `metadata.cidr` for `ip.ban` and `ip.unban` entries to every viewer, so moderators can see banned ranges they can't see on the IP bans page. Per-user IPs and the stored actor IP aren't exposed this way. Moderators can also see users' email addresses on the Users pages.
+
 **Reviews** are soft-deleted (`removed_at`, `removed_by`, `removal_reason`). Removed reviews disappear from project pages, stats and `recalculateProject`, and the `(release_id, user_id)` unique constraint still applies, so a removed review can't be reposted on the same release.
 
 **User bans** (`user_bans`) have a reason and an optional expiry; a ban is active while it isn't revoked or expired. Banning deletes all of the user's sessions. While active, the Auth.js `signIn` callback and the Steam callback refuse sign-in, and every write path (`requireActor`, server actions, and the service `guard`) returns 403 with the reason.
