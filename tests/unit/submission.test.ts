@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { orList } from "@/lib/auth/providers";
 import { digestToSha256 } from "@/lib/forge/types";
+import { maintainerStatus } from "@/lib/submission/preview";
 import type { RepoPreview } from "@/lib/forge/types";
 import { cleanQuery, rankPlatforms, shortPlatform, slugifyTitle } from "@/lib/games/types";
 import { canonicalizeRepoUrl, repoUrlKey } from "@/lib/repoUrl";
@@ -38,6 +40,27 @@ const preview = (over: Partial<RepoPreview> = {}): RepoPreview => ({
   releases: [],
   readme: null,
   ...over,
+});
+
+describe("maintainer status", () => {
+  const url = "https://github.com/Owner/repo";
+  it("asks to link the repo's forge only when its sign-in is configured", () => {
+    expect(maintainerStatus({ forgeLogins: {} }, url, ["github"])).toBe("link_account");
+    expect(maintainerStatus({ forgeLogins: {} }, url, ["gitlab"])).toBe("signin_unavailable");
+    expect(maintainerStatus({ forgeLogins: {} }, url, [])).toBe("signin_unavailable");
+  });
+
+  it("checks ownership against the linked login", () => {
+    expect(maintainerStatus({ forgeLogins: { github: "owner" } }, url, [])).toBe("owner");
+    expect(maintainerStatus({ forgeLogins: { github: "someone" } }, url, ["github"])).toBe("not_owner");
+    expect(maintainerStatus({ forgeLogins: {} }, "https://codeberg.org/owner/repo", ["github"])).toBe("unverifiable");
+  });
+
+  it("joins provider names", () => {
+    expect(orList([])).toBe("");
+    expect(orList(["Steam"])).toBe("Steam");
+    expect(orList(["GitHub", "GitLab", "Discord", "Steam"])).toBe("GitHub, GitLab, Discord or Steam");
+  });
 });
 
 describe("canonical repo URLs", () => {

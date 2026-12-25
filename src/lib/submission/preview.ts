@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { projects } from "@db/schema";
+import { enabledForgeProviders, type ForgeProviderId } from "@/lib/auth/providers";
 import type { Database } from "@/lib/db";
 import { fetchRepoPreview, type RepoPreview } from "@/lib/forge";
 import { searchGames } from "@/lib/games/catalog";
@@ -13,6 +14,8 @@ export type MaintainerStatus =
   | "owner"
   /** No account linked on the repo's forge yet. */
   | "link_account"
+  /** The repo's forge has no sign-in configured on this site, so nobody can link it. */
+  | "signin_unavailable"
   /** Linked account doesn't match the repo owner. */
   | "not_owner"
   /** Ownership can't be verified on this forge (Codeberg). */
@@ -35,11 +38,15 @@ export interface SubmissionPreview {
   games: GameSearchResult | null;
 }
 
-export function maintainerStatus(actor: Pick<Actor, "forgeLogins">, repoUrl: string): MaintainerStatus {
+export function maintainerStatus(
+  actor: Pick<Actor, "forgeLogins">,
+  repoUrl: string,
+  forges: ForgeProviderId[] = enabledForgeProviders(),
+): MaintainerStatus {
   const owner = repoOwnerAccount(repoUrl);
   if (!owner) return "unverifiable";
   const login = actor.forgeLogins[owner.provider];
-  if (!login) return "link_account";
+  if (!login) return forges.includes(owner.provider) ? "link_account" : "signin_unavailable";
   return login.toLowerCase() === owner.owner ? "owner" : "not_owner";
 }
 

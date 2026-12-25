@@ -2,28 +2,39 @@ import Link from "next/link";
 import { TYPE_LABELS } from "@/lib/constants";
 import type { SubmissionPreview } from "@/lib/submission/preview";
 
-const MAINTAINER_TEXT: Record<SubmissionPreview["maintainer"], { pill: string | null; text: React.ReactNode }> = {
-  owner: { pill: "Verified maintainer", text: "Your linked account owns this repo, so you'll be its verified maintainer and can publish releases." },
-  link_account: {
-    pill: null,
-    text: (
-      <>
-        Own this repo?{" "}
-        <Link href="/settings/accounts" className="font-semibold text-card underline">
-          Link the GitHub or GitLab account
-        </Link>{" "}
-        that owns it before submitting to claim it.
-      </>
-    ),
-  },
-  not_owner: { pill: null, text: "You're submitting someone else's project. That's fine; the owner can claim it later." },
-  unverifiable: { pill: null, text: "Codeberg ownership can't be verified yet, so the project starts without a maintainer." },
-};
+const FORGE_LABEL: Record<string, string> = { "github.com": "GitHub", "gitlab.com": "GitLab" };
+
+function maintainerText(status: SubmissionPreview["maintainer"], host: string): { pill: string | null; text: React.ReactNode } {
+  const forge = FORGE_LABEL[host] ?? host;
+  switch (status) {
+    case "owner":
+      return { pill: "Verified maintainer", text: "Your linked account owns this repo, so you'll be its verified maintainer and can publish releases." };
+    case "link_account":
+      return {
+        pill: null,
+        text: (
+          <>
+            Own this repo?{" "}
+            <Link href="/settings/accounts" className="font-semibold text-card underline">
+              Link the {forge} account
+            </Link>{" "}
+            that owns it before submitting to claim it.
+          </>
+        ),
+      };
+    case "signin_unavailable":
+      return { pill: null, text: `${forge} sign-in isn't set up on this site yet, so the project starts without a maintainer.` };
+    case "not_owner":
+      return { pill: null, text: "You're submitting someone else's project. That's fine; the owner can claim it later." };
+    case "unverifiable":
+      return { pill: null, text: "Codeberg ownership can't be verified yet, so the project starts without a maintainer." };
+  }
+}
 
 /** "We found" summary of the repo, shown as a dark tile. All repo text renders as plain text. */
 export function RepoPreviewCard({ preview }: { preview: SubmissionPreview }) {
   const { repo, suggestions, parent, maintainer } = preview;
-  const m = MAINTAINER_TEXT[maintainer];
+  const m = maintainerText(maintainer, repo.host);
   return (
     <section aria-labelledby="found-heading" className="tile-dark flex flex-col gap-3 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">

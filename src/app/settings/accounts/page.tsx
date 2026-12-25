@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { configuredProviders } from "@/auth";
 import { signInAction } from "@/app/actions";
 import { UnlinkButton } from "@/components/settings/UnlinkButton";
+import { enabledForgeProviders, orList, PROVIDER_LABEL as LABELS } from "@/lib/auth/providers";
 import { authErrorMessage } from "@/lib/authErrors";
 import { db } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -14,12 +15,7 @@ import { getViewer } from "@/lib/viewer";
 export const metadata: Metadata = { title: "Linked accounts" };
 export const dynamic = "force-dynamic";
 
-const PROVIDER_LABEL: Record<string, string> = {
-  github: "GitHub",
-  gitlab: "GitLab",
-  discord: "Discord",
-  steam: "Steam",
-};
+const PROVIDER_LABEL: Record<string, string> = LABELS;
 
 export default async function LinkedAccountsPage({
   searchParams,
@@ -41,6 +37,7 @@ export default async function LinkedAccountsPage({
     (id) => !linked.has(id),
   );
   const hasForge = linked.has("github") || linked.has("gitlab");
+  const forgeNames = orList(enabledForgeProviders().map((p) => LABELS[p]));
 
   return (
     <main className="mx-auto flex w-full max-w-2xl flex-col gap-4 p-6">
@@ -52,8 +49,8 @@ export default async function LinkedAccountsPage({
         <h1 className="text-2xl font-bold">Linked accounts</h1>
         <p className="mt-1 text-sm text-card/70">
           Signed in as <span className="font-semibold text-card">@{viewer.username}</span> ·{" "}
-          {TIER_LABEL[viewer.tier]}. Your username is just a display name; project ownership is verified against
-          the GitHub or GitLab account linked here.
+          {TIER_LABEL[viewer.tier]}. Your username is just a display name
+          {forgeNames ? `; project ownership is verified against the ${forgeNames} account linked here.` : "."}
         </p>
       </section>
 
@@ -63,9 +60,9 @@ export default async function LinkedAccountsPage({
         </p>
       )}
 
-      {!hasForge && (
+      {!hasForge && forgeNames && (
         <p className="tile p-4 text-sm">
-          <span className="font-semibold">Maintain a project?</span> Link the GitHub or GitLab account that owns its
+          <span className="font-semibold">Maintain a project?</span> Link the {forgeNames} account that owns its
           repository to claim it and publish releases.
         </p>
       )}
