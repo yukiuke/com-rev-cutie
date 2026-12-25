@@ -15,13 +15,13 @@ function Hero() {
         aria-hidden
         className="pointer-events-none absolute -top-24 left-1/2 -z-10 size-[28rem] -translate-x-1/2 rounded-full bg-cta/25 blur-3xl"
       />
-      <p className="text-xs font-semibold tracking-[0.2em] text-safe uppercase">FGC preservation, rated honestly</p>
+      <p className="text-xs font-semibold tracking-[0.2em] text-safe uppercase">Driven by Community</p>
       <h1 className="mt-3 text-4xl font-black tracking-tight text-card sm:text-5xl">
-        Which build should you actually run?
+        Game project quality accuracy &amp; security
       </h1>
       <p className="mt-4 text-base text-card/70">
         Trust-weighted, version-pinned reviews of decomps, recomps, ports, mods, and plugins. Developer
-        accounts count more, self-reviews count zero, and every score shows its security posture.
+        accounts count more, self-reviews don&apos;t count.
       </p>
     </div>
   );
