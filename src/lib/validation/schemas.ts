@@ -74,6 +74,15 @@ export const projectTypeSchema = z.enum(PROJECT_TYPES);
 export const targetOsSchema = z.enum(TARGET_OS);
 export const cpuArchSchema = z.enum(CPU_ARCH);
 
+/** Free-text target version: region, revision, ROM set date or serial ("Rev A (990608)", "USA 1.02"). */
+export const gameVersionSchema = z
+  .string()
+  .trim()
+  .max(80)
+  .regex(/^[\p{L}\p{N} .,:;/()'+&#_-]*$/u, "game version may only contain letters, digits, spaces and . , : ; / ( ) ' + & # _ -")
+  .transform((v) => v.replace(/\s+/g, " ") || undefined)
+  .optional();
+
 export const createProjectSchema = z.strictObject({
   gameId: z.uuid(),
   parentProjectId: z.uuid().optional(),
@@ -81,11 +90,41 @@ export const createProjectSchema = z.strictObject({
   name: z.string().trim().min(2).max(200),
   summary: z.string().trim().min(10).max(280),
   type: projectTypeSchema,
+  gameVersion: gameVersionSchema,
   repoUrl: repoUrlSchema.optional(),
   isOpenSource: z.boolean().default(false),
   isAssetFree: z.boolean().default(true),
   aiAssistedTag: z.boolean().default(false),
 });
+
+const platformChoice = z.string().trim().min(1).max(40).optional();
+
+/** Which game a submission targets: an existing row or a catalog item to import. */
+export const gameChoiceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("local"), id: z.uuid() }),
+  z.strictObject({
+    kind: z.literal("wikidata"),
+    qid: z.string().regex(/^Q[1-9][0-9]{0,12}$/, "invalid Wikidata ID"),
+    platform: platformChoice,
+  }),
+  z.strictObject({ kind: z.literal("igdb"), id: z.number().int().positive().max(2_147_483_647), platform: platformChoice }),
+]);
+
+/**
+ * Site submission form. `isOpenSource` is deliberately absent: the server takes
+ * it from its own repo preview. The two content declarations must be explicit.
+ */
+export const submitProjectSchema = createProjectSchema
+  .omit({ gameId: true, isOpenSource: true, isAssetFree: true, aiAssistedTag: true })
+  .extend({
+    game: gameChoiceSchema,
+    isAssetFree: z.boolean({ error: "Say whether the project ships copyrighted game assets." }),
+    aiAssistedTag: z.boolean({ error: "Say whether the project is AI-assisted." }),
+  });
+
+export const repoPreviewSchema = z.strictObject({ repoUrl: repoUrlSchema });
+export const gameSearchSchema = z.strictObject({ q: z.string().trim().min(2).max(100) });
+export const slugCheckSchema = z.strictObject({ slug: slugSchema });
 
 export const createReleaseSchema = z.strictObject({
   projectId: z.uuid(),
@@ -337,8 +376,43 @@ export const adminIpBansQuerySchema = z.object({
   status: z.enum(["active", "all"]).catch("active"),
   page,
 });
+export const adminGamesQuerySchema = z.object({
+  q: search,
+  linked: z.enum(["all", "unlinked"]).catch("all"),
+  page,
+});
+
+// ---------------------------------------------------------------------------
+// Admin: games
+// ---------------------------------------------------------------------------
+const qidField = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^(Q[1-9][0-9]{0,12})?$/, "Wikidata IDs look like Q5230754")
+  .transform((v) => v || null);
+const igdbField = z
+  .union([z.literal(""), z.coerce.number().int().positive().max(2_147_483_647)])
+  .transform((v) => (v === "" ? null : v));
+const gameFields = {
+  title: z.string().trim().min(1).max(200),
+  originalPlatform: z.string().trim().min(1).max(40),
+  releaseYear: z
+    .union([z.literal(""), z.coerce.number().int().min(1950).max(2100)])
+    .transform((v) => (v === "" ? null : v)),
+  wikidataId: qidField,
+  igdbId: igdbField,
+};
+
+export const createGameSchema = z.strictObject({ ...gameFields, note: optionalNote(500) });
+export const updateGameSchema = z.strictObject({ gameId: z.uuid(), ...gameFields, note: optionalNote(500) });
+export const mergeGamesSchema = z
+  .strictObject({ sourceId: z.uuid(), targetId: z.uuid(), note: optionalNote(500) })
+  .refine((v) => v.sourceId !== v.targetId, { message: "Pick two different games.", path: ["targetId"] });
 
 export type CreateProjectInput = z.infer<typeof createProjectSchema>;
+export type GameChoice = z.infer<typeof gameChoiceSchema>;
+export type SubmitProjectInput = z.output<typeof submitProjectSchema>;
 export type CreateReleaseInput = z.infer<typeof createReleaseSchema>;
 export type CreateReviewInput = z.infer<typeof createReviewSchema>;
 export type CreateSecurityReportInput = z.infer<typeof createSecurityReportSchema>;

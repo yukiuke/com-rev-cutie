@@ -16,6 +16,8 @@ export const PERMISSIONS = [
   "ip.ban",
   "role.grant",
   "settings.edit",
+  "game.edit",
+  "game.merge",
 ] as const;
 export type Permission = (typeof PERMISSIONS)[number];
 
@@ -28,6 +30,7 @@ const MODERATOR: readonly Permission[] = [
   "flag.resolve",
   "report.moderate",
   "user.ban",
+  "game.edit",
 ];
 
 const GRANTS: Record<UserRole, ReadonlySet<Permission>> = {

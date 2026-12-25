@@ -12,6 +12,7 @@ import { HelpLink } from "@/components/HelpLink";
 import { CheckIcon } from "@/components/icons";
 import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
+import { PublishReleaseForm } from "@/components/project/PublishReleaseForm";
 import { ReleasePanel } from "@/components/project/ReleasePanel";
 import { ReviewForm, SecurityReportForm } from "@/components/project/ReviewForms";
 import { ScoreHistoryPanel } from "@/components/project/ScoreHistoryPanel";
@@ -62,9 +63,16 @@ export default async function ProjectPage({ params }: Params) {
         </div>
         <div>
           <h1 className="text-3xl font-black tracking-tight sm:text-4xl">{project.name}</h1>
-          <p className="mt-1 text-card/70">
-            {project.gameTitle} · {project.gamePlatform}
-            {project.gameReleaseYear ? ` · ${project.gameReleaseYear}` : ""}
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-card/70">
+            <span>
+              {project.gameTitle} · {project.gamePlatform}
+              {project.gameReleaseYear ? ` · ${project.gameReleaseYear}` : ""}
+            </span>
+            {project.gameVersion && (
+              <span className="pill bg-card/10 normal-case tracking-normal text-card" title="Targeted game version">
+                Targets: {project.gameVersion}
+              </span>
+            )}
           </p>
         </div>
         <p className="max-w-2xl text-card/80">{project.summary}</p>
@@ -109,6 +117,9 @@ export default async function ProjectPage({ params }: Params) {
       </section>
 
       <ReleasePanel releases={releases} repoUrl={project.repoUrl} hasCiBuilds={project.hasCiBuilds} />
+      {viewer && viewer.id === project.maintainerUserId && (
+        <PublishReleaseForm slug={project.slug} projectId={project.id} />
+      )}
 
       <section className="tile flex flex-col gap-2 p-5 lg:col-span-2">
         <h2 className="mb-1 flex items-center gap-1.5 text-sm font-bold tracking-wide text-ink/70 uppercase">

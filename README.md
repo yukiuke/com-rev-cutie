@@ -105,12 +105,14 @@ Staff work in the admin panel at `/admin`. There are two staff roles:
 - **Moderators** can remove and restore reviews, flag reviews, users and security reports with notes, work the flag queue, moderate security reports, and ban regular users.
 - **Admins** can do all of that, plus grant and revoke roles, ban staff, add and lift IP bans, permanently purge reviews, and edit site settings.
 
-Bootstrap the first admin in the database; after that, roles are managed from **Admin → Users**:
+Bootstrap the first admin in the database; after that, roles are managed from **Admin → Users**. Locally (for production, see [Creating the first admin](#creating-the-first-admin)):
 
 ```bash
 podman exec com-rev-cutie-postgres-1 psql -U cutie -d comrevcutie \
   -c "UPDATE users SET role = 'admin' WHERE email = 'you@example.com';"
 ```
+
+Moderators and admins can also manage the game list at **Admin → Games**: fix titles and platforms, link Wikidata and IGDB IDs, and add homebrew by hand. Only admins can merge duplicate games.
 
 Staff can't act on their own content or account, or on reviews and reports for projects they maintain. Every staff action is written to the audit log (**Admin → Audit log**). Press `?` in the panel for keyboard shortcuts, and `Ctrl K` to jump to any user or project. See [SECURITY-README.md](SECURITY-README.md) for how reports affect the Security Trust Index, and for IP capture.
 
@@ -137,6 +139,16 @@ Tiers are assigned on every sign-in and only ever go up, never down.
 | `tier_3_maintainer` | Submitting a project whose repo owner matches the login of a GitHub or GitLab account linked to you, on the same host as the repo | Above, plus publish releases for your own projects | 1.6 (2.0), but **0** on your own projects |
 
 **Becoming a maintainer requires a linked GitHub or GitLab account.** Ownership is checked against the login stored for that linked account, never against your display username, and it doesn't matter which provider you signed in with first. A Steam, Discord, or email user can link GitHub later from Linked accounts and then claim their repos. Repos owned by an organization, rather than your personal login, can't be claimed yet.
+
+### Submitting projects
+
+Signed-in users at the Community tier or higher submit projects at `/submit`. Pasting a repository link fetches the repo's metadata, README excerpt and releases from the forge (cached for 10 minutes), then fills in the name, slug, summary, type, game search, fork parent and game-version hints. Only fields the user hasn't edited get filled. `is_open_source` comes from the forge's license data on the server, never from the form. A repository can be listed only once; URLs are stored in canonical form (`https://host/owner/repo`) and compared case-insensitively.
+
+Games aren't maintained by hand. The game search looks in the local `games` table first, then [Wikidata](https://www.wikidata.org/) (items that are an instance of "video game"), then [IGDB](https://www.igdb.com/) when Wikidata has no results or is unavailable. A game is copied into `games` (with its `wikidata_id` or `igdb_id`) the first time someone submits a project for it, so later submitters share the same row. IGDB is optional; see [Game catalog](#game-catalog-optional).
+
+Projects have an optional **game version** (`projects.game_version`, up to 80 characters) for the few cases where the release of the game matters, such as a ROM revision or region. It appears on cards and project pages and is searchable.
+
+Maintainers publish releases from their project page. The form lists repo releases that aren't indexed yet and fills in the SHA-256 from GitHub's asset digest when there is one.
 
 Maintainers can't file security reports against their own projects. Their reviews of their own projects are shown as "Maintainer notes" and carry zero weight. Each user gets one review per release.
 
@@ -177,6 +189,38 @@ podman compose down -v && scripts/dev.sh up && scripts/dev.sh run npm run db:mig
 1. Create a `.env` on the server from `.env.example`. Set `DATABASE_URL=postgres://<user>:<password>@postgres:5432/<db>`, `REDIS_URL=redis://redis:6379`, a real `AUTH_SECRET`, `AUTH_URL=https://your.domain`, at least one OAuth provider, and `EMAIL_SERVER` if you want email sign-in.
 2. Deploy with `docker compose -f docker-compose.prod.yml up -d --build`, or point Dokploy at the compose file.
 3. The worker applies migrations on boot. Seed data isn't meant for production.
+4. Create the first admin (below).
+
+### Creating the first admin
+
+A fresh production deploy has no admins and no seeded accounts. Every staff role starts as a database update. After the first admin exists, roles are granted and revoked from **Admin → Users**.
+
+1. **Sign in on the live site** with the account that should become admin, using any configured provider. This creates the `users` row.
+
+2. **Find the account.** OAuth sign-ins (Steam, Discord, and GitHub without a public email) often have no email, so look it up by username, which appears as `@username` in the site header:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec postgres \
+     sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT id, username, email, role, created_at FROM users ORDER BY created_at DESC LIMIT 10;"'
+   ```
+
+3. **Promote it by id**, so a typo can't hit the wrong row:
+
+   ```bash
+   docker compose -f docker-compose.prod.yml exec postgres \
+     sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "UPDATE users SET role = '\''admin'\'' WHERE id = '\''<uuid>'\'' RETURNING username, role;"'
+   ```
+
+   It should report `UPDATE 1`. On Dokploy, you can run the same `psql` command from the postgres service's terminal instead.
+
+4. **Reload the site.** Sessions are stored in the database and the role is read on every request, so you don't need to sign out. The **Admin** link appears in the header.
+
+Notes:
+
+- Run this from the server. Postgres is only reachable on `internal_net`.
+- This bootstrap isn't written to the audit log, because it happens outside the app. Every later role change is.
+- Promote a second admin from **Admin → Users** soon after. The app won't let anyone demote the last admin, and an admin can't change their own role. If the only admin account is lost, the database is the only way back.
+- Changing the role doesn't change the trust tier. Tiers still come from linked accounts. Staff permissions come from the role alone.
 
 Redis is configured with `maxmemory-policy noeviction`. Don't change it to an LRU policy, because BullMQ needs every queued job to stay in memory, and LRU eviction can silently drop them.
 
@@ -233,7 +277,15 @@ Telemetry sources without a token are skipped; requests to sources with a token 
 | `GITLAB_API_TOKEN` | GitLab token with `read_api`, for the same metadata on gitlab.com projects. |
 | `VIRUSTOTAL_API_KEY` | VirusTotal API key for looking up release SHA-256 hashes. Without it, the VirusTotal part of the security trust index is skipped. |
 
-Codeberg repositories are always queried without a token.
+Codeberg repositories are always queried without a token. The same tokens are used for the submission form's repo preview, so set `GITHUB_API_TOKEN` in production.
+
+### Game catalog (optional)
+
+Wikidata needs no credentials. IGDB is the fallback and is enabled only when both variables are set.
+
+| Variable | Purpose |
+| --- | --- |
+| `IGDB_CLIENT_ID`, `IGDB_CLIENT_SECRET` | Twitch application credentials (dev.twitch.tv → Applications, client type "Confidential"). Used to get an app access token for the IGDB API, cached in Redis. Without them, game search uses Wikidata only and IGDB IDs can't be added in the admin panel. |
 
 ### Fixed policy (not configurable)
 
@@ -246,6 +298,8 @@ These live in code on purpose, so changing them goes through review:
 | Action | Limit |
 | --- | --- |
 | Search | 60 per minute |
+| Game search on the submit form | 60 per minute |
+| Repo preview on the submit form | 20 per 10 minutes |
 | Steam sign-in (start and callback combined) | 20 per 10 minutes |
 | Write a review | 10 per hour |
 | Link a fork | 20 per hour |

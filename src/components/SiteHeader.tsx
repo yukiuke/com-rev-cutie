@@ -16,6 +16,9 @@ export function SiteHeader({ session }: { session: ViewerSession | null }) {
       </Link>
       {session ? (
         <div className="flex items-center gap-2">
+          <Link href="/submit" className="text-sm font-semibold underline-offset-4 hover:underline">
+            Submit
+          </Link>
           {isStaff(session.role) && (
             <Link href="/admin" className="text-sm font-semibold underline-offset-4 hover:underline">
               Admin

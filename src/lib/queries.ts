@@ -28,6 +28,8 @@ export interface ProjectCard {
   type: ProjectType;
   gameTitle: string;
   gamePlatform: string;
+  /** Targeted region / revision, when the project declares one. */
+  gameVersion: string | null;
   aiAssisted: boolean;
   isFork: boolean;
   totalReviews: number;
@@ -65,6 +67,7 @@ const cardColumns = {
   type: projects.type,
   gameTitle: games.title,
   gamePlatform: games.originalPlatform,
+  gameVersion: projects.gameVersion,
   aiAssisted: projects.aiAssistedTag,
   isFork: sql<boolean>`${projects.parentProjectId} IS NOT NULL`,
   totalReviews: sql<number>`COALESCE(${projectScoreSummaries.totalReviews}, 0)`.mapWith(Number),
@@ -91,6 +94,7 @@ export async function searchProjects(input: ProjectSearchInput): Promise<Project
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
     filters.push(
       sql`(${projects.name} ILIKE ${like} OR ${games.title} ILIKE ${like}
+        OR ${projects.gameVersion} ILIKE ${like}
         OR word_similarity(${q}, ${projects.name}) >= ${FUZZY_THRESHOLD}
         OR word_similarity(${q}, ${games.title}) >= ${FUZZY_THRESHOLD})`,
     );

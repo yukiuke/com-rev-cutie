@@ -19,6 +19,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
@@ -124,6 +125,10 @@ export const games = pgTable(
     title: varchar("title", { length: 200 }).notNull(),
     originalPlatform: varchar("original_platform", { length: 40 }).notNull(),
     releaseYear: smallint("release_year"),
+    /** Wikidata item (e.g. Q1059542); preferred catalog identity. */
+    wikidataId: varchar("wikidata_id", { length: 16 }).unique(),
+    /** IGDB numeric game id; fallback catalog identity. */
+    igdbId: integer("igdb_id").unique(),
   },
   (t) => [index("idx_games_title_trgm").using("gin", sql`${t.title} gin_trgm_ops`)],
 );
@@ -143,6 +148,8 @@ export const projects = pgTable(
     name: varchar("name", { length: 200 }).notNull(),
     summary: varchar("summary", { length: 280 }).notNull(),
     type: projectType("type").notNull(),
+    /** Region / revision / ROM set the project targets, e.g. "Rev A (990608)". */
+    gameVersion: varchar("game_version", { length: 80 }),
     repoUrl: text("repo_url"),
     isOpenSource: boolean("is_open_source").notNull().default(false),
     hasCiBuilds: boolean("has_ci_builds").notNull().default(false),
@@ -155,6 +162,9 @@ export const projects = pgTable(
     index("idx_projects_game_type").on(t.gameId, t.type),
     index("idx_projects_parent").on(t.parentProjectId),
     index("idx_projects_name_trgm").using("gin", sql`${t.name} gin_trgm_ops`),
+    uniqueIndex("uniq_projects_repo_url")
+      .on(sql`lower(${t.repoUrl})`)
+      .where(sql`${t.repoUrl} IS NOT NULL`),
   ],
 );
 

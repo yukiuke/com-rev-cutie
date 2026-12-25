@@ -376,16 +376,32 @@ export const FAQ = [
     answer: (
       <>
         <p>
-          You can&apos;t from the site yet. A submission form is coming soon. When it arrives, these rules will apply:
+          Click <strong>Submit</strong> in the header and paste the repository link. The form reads the repository and
+          fills in the name, address, summary, project type, game, and fork parent for you. Check every guess before
+          you send it; you can change anything.
         </p>
         <ul className="list-disc space-y-1 pl-5">
           <li>You need the Community tier or higher.</li>
-          <li>The project needs a public repository on github.com, gitlab.com, or codeberg.org.</li>
+          <li>
+            The project needs a public repository on github.com, gitlab.com, or codeberg.org. Each repository can only
+            be listed once.
+          </li>
+          <li>
+            Games come from Wikidata, with IGDB as a backup. If you can&apos;t find a game, try its original title or
+            a shorter search. Homebrew and prototypes can be added by a moderator.
+          </li>
           <li>
             If the repository belongs to a GitHub or GitLab account you&apos;ve linked here, you become its verified
-            Maintainer. Repositories owned by organizations, and Codeberg repositories, can&apos;t be verified yet.
+            Maintainer and can publish releases from the project page. Repositories owned by organizations, and
+            Codeberg repositories, can&apos;t be verified yet.
           </li>
         </ul>
+        <p>
+          <strong>Game version</strong> is optional. Leave it empty unless your project only works with one release of
+          the game. When it does, say which: for example <em>Rev A (990608)</em> versus <em>Rev B</em> for Street
+          Fighter III: 3rd Strike, or <em>Japan</em> versus <em>USA/Europe</em> ROMs. Players use it to find the right
+          copy of the game.
+        </p>
       </>
     ),
   },

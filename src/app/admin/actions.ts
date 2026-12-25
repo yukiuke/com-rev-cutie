@@ -23,10 +23,14 @@ import {
   unbanUser,
   updateSiteSettings,
 } from "@/lib/services/moderation";
+import { createGame, mergeGames, updateGame } from "@/lib/services/games";
 import type { Actor } from "@/lib/services/mutations";
 import {
   banUserSchema,
   cidrSchema,
+  createGameSchema,
+  mergeGamesSchema,
+  updateGameSchema,
   flagSchema,
   ipBanSchema,
   ipUnbanSchema,
@@ -145,6 +149,27 @@ export async function updateSettingsAction(raw: unknown) {
   return adminRun(async (actor) => {
     await updateSiteSettings(db(), actor, updateSiteSettingsSchema.parse(raw));
     return "Settings saved.";
+  }, { publicPages: true });
+}
+
+export async function createGameAction(raw: unknown) {
+  return adminRun(async (actor) => {
+    const game = await createGame(db(), actor, createGameSchema.parse(raw));
+    return `Added ${game.title}.`;
+  });
+}
+
+export async function updateGameAction(raw: unknown) {
+  return adminRun(async (actor) => {
+    const game = await updateGame(db(), actor, updateGameSchema.parse(raw));
+    return `Saved ${game.title}.`;
+  }, { publicPages: true });
+}
+
+export async function mergeGamesAction(raw: unknown) {
+  return adminRun(async (actor) => {
+    const { moved, target } = await mergeGames(db(), actor, mergeGamesSchema.parse(raw));
+    return `Merged into ${target.title}; moved ${plural(moved, "project")}.`;
   }, { publicPages: true });
 }
 

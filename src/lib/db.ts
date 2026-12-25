@@ -4,6 +4,8 @@ import * as schema from "@db/schema";
 import { env } from "./env";
 
 export type Database = PostgresJsDatabase<typeof schema>;
+export type Tx = Parameters<Parameters<Database["transaction"]>[0]>[0];
+export type DbOrTx = Database | Tx;
 
 const globalForDb = globalThis as unknown as {
   sql?: postgres.Sql;

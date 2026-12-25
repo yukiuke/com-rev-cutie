@@ -111,10 +111,10 @@ describe("permissions", () => {
 
   it("lets moderators moderate content and ban regular users only", () => {
     const mod = { role: "moderator" as const };
-    for (const p of ["admin.access", "review.remove", "review.restore", "flag.create", "flag.resolve", "report.moderate", "user.ban"] as const) {
+    for (const p of ["admin.access", "review.remove", "review.restore", "flag.create", "flag.resolve", "report.moderate", "user.ban", "game.edit"] as const) {
       expect(can(mod, p)).toBe(true);
     }
-    for (const p of ["review.purge", "report.reopen", "user.ban_staff", "ip.view", "ip.ban", "role.grant", "settings.edit"] as const) {
+    for (const p of ["review.purge", "report.reopen", "user.ban_staff", "ip.view", "ip.ban", "role.grant", "settings.edit", "game.merge"] as const) {
       expect(can(mod, p)).toBe(false);
     }
   });

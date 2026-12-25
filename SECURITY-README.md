@@ -11,7 +11,10 @@ This document covers what feeds the index, how it's calculated, what triggers a 
 | Formula (`securityTrustIndex`, `vtModifier`, `flagPenalty`) | `src/lib/scoring/securityIndex.ts` |
 | Picks the latest release and calls the formula | `src/lib/scoring/aggregate.ts` |
 | Loads inputs from Postgres and writes the summary and daily history | `src/worker/jobs/recalculateScores.ts` |
-| Forge and VirusTotal telemetry | `src/worker/jobs/syncRepoTelemetry.ts` |
+| Forge clients (telemetry and the submit-form repo preview) | `src/lib/forge/` |
+| VirusTotal lookup and the telemetry job | `src/worker/jobs/syncRepoTelemetry.ts` |
+| Game catalog lookups (Wikidata, IGDB) and game resolution | `src/lib/games/` |
+| Project submission (preview, suggestions, server actions) | `src/lib/submission/`, `src/app/submit/actions.ts` |
 | Queues, debounce, and the 6-hour scheduler | `src/lib/queue/client.ts`, `src/worker/index.ts` |
 | Mutations that enqueue recalculation | `src/lib/services/mutations.ts` |
 | Staff actions (`moderateSecurityReport`, review removal, flags, bans, roles, settings) and the audit log | `src/lib/services/moderation.ts` |
@@ -199,9 +202,19 @@ Permissions per role live in `src/lib/auth/permissions.ts`; services check them 
 - `minReviewTier` is enforced in `submitReview`.
 - `announcementBanner` is plain text rendered under the header.
 
+**Games** can be created and edited by moderators (`game.edit`) and merged by admins (`game.merge`). Wikidata and IGDB IDs entered by staff are checked against the catalog before they're stored. A merge moves the source game's projects onto the target and deletes the source, and refuses games that point at different Wikidata items. All three actions are audited (`game.create`, `game.update` with a field diff, `game.merge` with the merged game's title, slug and ID).
+
+## Outbound requests
+
+The server makes requests to a fixed set of hosts only: the three forge APIs (`api.github.com`, `gitlab.com`, `codeberg.org`), `www.wikidata.org`, `id.twitch.tv` and `api.igdb.com` (only when IGDB is configured), and `www.virustotal.com` from the worker. URLs are built from validated parts, never taken from user input as-is: repo URLs pass the `repo_url` allowlist and are reduced to `host/owner/repo` before any API path is built, and catalog lookups use validated QIDs and numeric IGDB IDs. The shared client (`src/lib/forge/client.ts`) refuses redirects, applies timeouts, caps README excerpts at 8 KB, and validates every response with Zod.
+
+Everything that comes back (repo descriptions, topics, READMEs, release names, game titles and descriptions) is treated as untrusted text. It's length-capped, rendered only as React text, and used as form suggestions the user can change. Search text sent to Wikidata and IGDB is stripped of query syntax (`cleanQuery`). Two values are never taken from the client: `is_open_source` comes from the server's cached repo preview, and a picked external game is re-fetched on the server before it's stored.
+
+Repo previews are rate-limited to 20 per user per 10 minutes and game searches to 60 per minute. Responses are cached in Redis (previews 10 minutes, catalog searches a day, game records a week), which also keeps Wikidata and IGDB traffic within their usage policies.
+
 ## Known gaps
 
-- **Forge-tagged releases are never scanned.** When the sweep finds a new release tag on the code host, it creates the release from just the tag and date. It never downloads the release files or reads their hashes, and VirusTotal looks files up by SHA-256, so these releases are always "unscanned" (0 points). If one replaces a release with a bad VirusTotal result, the detection penalty disappears. GitHub's releases API reports a SHA-256 `digest` per release file, which could fill this in for GitHub projects.
+- **Forge-tagged releases are never scanned.** When the sweep finds a new release tag on the code host, it creates the release from just the tag and date. It never downloads the release files or reads their hashes, and VirusTotal looks files up by SHA-256, so these releases are always "unscanned" (0 points). If one replaces a release with a bad VirusTotal result, the detection penalty disappears. The maintainer's publish-release form does prefill the hash from GitHub's per-file `digest`, but the sweep doesn't use it yet.
 - **Codeberg projects can never have a maintainer.** Ownership is proven only through a linked GitHub or GitLab account, so a Codeberg project's `maintainer_user_id` is always null. Nobody can publish a release with a hash, so a Codeberg project never gets a VirusTotal result, and it can't clear a verified threat except through a moderator. Its maximum is 75.
 - **Projects without a `repo_url` never get telemetry.** The sweep skips them, so they can never earn CI points or the VirusTotal bonus, even when a release has a hash.
 - **`is_asset_free` is trusted blindly**, and so is `is_open_source` on Codeberg.

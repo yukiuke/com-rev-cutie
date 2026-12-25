@@ -29,6 +29,9 @@ const envSchema = z.object({
   GITHUB_API_TOKEN: optional,
   GITLAB_API_TOKEN: optional,
   VIRUSTOTAL_API_KEY: optional,
+  /** Twitch app credentials for the IGDB fallback game catalog; both or neither. */
+  IGDB_CLIENT_ID: optional,
+  IGDB_CLIENT_SECRET: optional,
   /** Proxies in front of the app that append to X-Forwarded-For; 0 disables IP capture and IP bans. */
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   IP_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90),

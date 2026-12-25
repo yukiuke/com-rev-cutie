@@ -39,7 +39,7 @@ export function requirePermission(actor: Actor, perm: Permission): void {
   if (!can(actor, perm)) throw new MutationError(403, "You don't have permission to do that.");
 }
 
-async function audit(
+export async function audit(
   tx: Tx | Database,
   actor: Actor,
   entry: {

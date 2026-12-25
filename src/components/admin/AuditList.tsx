@@ -16,6 +16,9 @@ const ACTION_LABEL: Record<string, string> = {
   "ip.ban": "banned an IP range",
   "ip.unban": "lifted an IP ban",
   "settings.update": "updated site settings",
+  "game.create": "added the game",
+  "game.update": "edited the game",
+  "game.merge": "merged a duplicate into",
   "report.verified_threat": "verified a security report",
   "report.false_positive": "marked a report false positive",
   "report.resolved_in_newer_release": "marked a threat resolved",
@@ -32,6 +35,13 @@ function targetLink(row: Pick<AuditRow, "action" | "targetType" | "targetId" | "
     );
   }
   if (row.targetType === "ip_ban" && typeof meta.cidr === "string") return <span className="font-mono">{meta.cidr}</span>;
+  if (row.targetType === "game" && typeof meta.title === "string") {
+    return (
+      <Link href={`/admin/games?q=${encodeURIComponent(meta.title)}`} className="font-semibold underline-offset-2 hover:underline">
+        {meta.title}
+      </Link>
+    );
+  }
   if (row.action.startsWith("flag.")) {
     if (row.targetType === "review") return <span>a review</span>;
     if (row.targetType === "security_report") return <span>a security report</span>;
@@ -42,7 +52,8 @@ function targetLink(row: Pick<AuditRow, "action" | "targetType" | "targetId" | "
 function detail(row: AuditRow): string | null {
   const meta = row.metadata as Record<string, unknown>;
   if (row.action === "role.set") return `${String(meta.from)} → ${String(meta.to)}`;
-  if (row.action === "settings.update" && meta.changes && typeof meta.changes === "object") {
+  if (row.action === "game.merge") return `removed ${String(meta.mergedTitle)}, moved ${Number(meta.movedProjects ?? 0)} projects`;
+  if ((row.action === "settings.update" || row.action === "game.update") && meta.changes && typeof meta.changes === "object") {
     return Object.entries(meta.changes as Record<string, { from: unknown; to: unknown }>)
       .map(([k, v]) => `${k}: ${JSON.stringify(v.from)} → ${JSON.stringify(v.to)}`)
       .join(", ");

@@ -1,6 +1,7 @@
 import { and, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import {
+  games,
   ipBans,
   moderationActions,
   moderationFlags,
@@ -21,6 +22,7 @@ import type { z } from "zod";
 import type {
   adminAuditQuerySchema,
   adminFlagsQuerySchema,
+  adminGamesQuerySchema,
   adminIpBansQuerySchema,
   adminReportsQuerySchema,
   adminReviewsQuerySchema,
@@ -37,6 +39,8 @@ function paged<T>(rows: T[]) {
   return { rows: rows.slice(0, ADMIN_PAGE_SIZE), hasMore: rows.length > ADMIN_PAGE_SIZE };
 }
 
+// Drizzle drops the table prefix from columns in single-table selects, so correlated
+// subqueries there must name the outer column explicitly (e.g. sql`"users"."id"`).
 const openFlagsOn = (type: FlagTargetType, id: SQL | AnyPgColumn) =>
   sql<number>`(SELECT COUNT(*)::int FROM ${moderationFlags} WHERE ${moderationFlags.targetType} = ${type} AND ${moderationFlags.targetId} = ${id} AND ${moderationFlags.status} = 'open')`;
 
@@ -332,8 +336,8 @@ export async function listAdminUsers(query: z.output<typeof adminUsersQuerySchem
       role: users.role,
       tier: users.tier,
       createdAt: users.createdAt,
-      reviewCount: sql<number>`(SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.userId} = ${users.id})`,
-      openFlags: openFlagsOn("user", sql`${users.id}`),
+      reviewCount: sql<number>`(SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.userId} = "users"."id")`,
+      openFlags: openFlagsOn("user", sql`"users"."id"`),
       banState: activeBanExpiry,
     })
     .from(users)
@@ -504,6 +508,38 @@ export async function listIpBans(query: z.output<typeof adminIpBansQuerySchema>)
   return paged(rows);
 }
 export type IpBanRow = Awaited<ReturnType<typeof listIpBans>>["rows"][number];
+
+// ============================================================================
+// GAMES
+// ============================================================================
+export async function listAdminGames(query: z.output<typeof adminGamesQuerySchema>) {
+  const where: SQL[] = [];
+  if (query.q) {
+    const p = like(query.q);
+    where.push(
+      or(ilike(games.title, p), ilike(games.slug, p), eq(games.wikidataId, query.q.toUpperCase()), ilike(games.originalPlatform, p))!,
+    );
+  }
+  if (query.linked === "unlinked") where.push(and(isNull(games.wikidataId), isNull(games.igdbId))!);
+  const rows = await db()
+    .select({
+      id: games.id,
+      slug: games.slug,
+      title: games.title,
+      originalPlatform: games.originalPlatform,
+      releaseYear: games.releaseYear,
+      wikidataId: games.wikidataId,
+      igdbId: games.igdbId,
+      projectCount: sql<number>`(SELECT COUNT(*)::int FROM ${projects} WHERE ${projects.gameId} = "games"."id")`,
+    })
+    .from(games)
+    .where(where.length ? and(...where) : undefined)
+    .orderBy(games.title, games.releaseYear)
+    .limit(ADMIN_PAGE_SIZE + 1)
+    .offset(offset(query.page));
+  return paged(rows);
+}
+export type AdminGameRow = Awaited<ReturnType<typeof listAdminGames>>["rows"][number];
 
 // ============================================================================
 // COMMAND PALETTE

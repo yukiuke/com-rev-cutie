@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   accounts,
+  games,
   projectReleases,
   projects,
   projectScoreSummaries,
@@ -11,11 +12,11 @@ import {
   type UserRole,
   type VerificationTier,
 } from "@db/schema";
-import type { Database } from "@/lib/db";
+import type { Database, Tx } from "@/lib/db";
 import { atLeast, maxTier } from "@/lib/auth/tiering";
 import { enqueueRecalculate, enqueueTelemetrySync } from "@/lib/queue/client";
 import { rateLimit, type RateLimitAction } from "@/lib/rateLimit";
-import { parseRepoUrl } from "@/lib/repoUrl";
+import { canonicalizeRepoUrl, parseRepoUrl, repoUrlKey } from "@/lib/repoUrl";
 import { accountAgeDays, toStoredWeight, userTrustWeight } from "@/lib/scoring/weights";
 import type {
   CreateProjectInput,
@@ -127,6 +128,16 @@ function requireTier(actor: Actor, min: VerificationTier, what: string) {
   }
 }
 
+function pgCode(err: unknown): string | undefined {
+  let e: unknown = err;
+  for (let i = 0; i < 3 && e && typeof e === "object"; i++) {
+    const code = (e as { code?: unknown }).code;
+    if (typeof code === "string") return code;
+    e = (e as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
 const changed = (hooks: MutationHooks, projectId: string) =>
   (hooks.onProjectChanged ?? enqueueRecalculate)(projectId);
 
@@ -149,18 +160,67 @@ export function actorOwnsRepo(actor: Pick<Actor, "forgeLogins">, repoUrl: string
   return !!login && login.toLowerCase() === owner!.owner;
 }
 
+/** Project already listed under the same canonical repo URL (case-insensitive). */
+export async function findProjectByRepoUrl(db: Database, repoUrl: string) {
+  const canonical = canonicalizeRepoUrl(repoUrl);
+  if (!canonical) return null;
+  const [row] = await db
+    .select({ id: projects.id, slug: projects.slug, name: projects.name })
+    .from(projects)
+    .where(sql`lower(${projects.repoUrl}) = ${repoUrlKey(canonical)}`)
+    .limit(1);
+  return row ?? null;
+}
+
+export type NewProjectInput = Omit<CreateProjectInput, "gameId">;
+
+export interface CreateProjectOptions extends MutationHooks {
+  /** Resolves the game inside the project transaction (used by the submission form). */
+  resolveGameId?: (tx: Tx) => Promise<string>;
+}
+
 export async function createProject(
   db: Database,
   actor: Actor,
   input: CreateProjectInput,
-  hooks: MutationHooks = {},
+  hooks?: MutationHooks,
+): Promise<typeof projects.$inferSelect>;
+export async function createProject(
+  db: Database,
+  actor: Actor,
+  input: NewProjectInput,
+  hooks: CreateProjectOptions & { resolveGameId: (tx: Tx) => Promise<string> },
+): Promise<typeof projects.$inferSelect>;
+export async function createProject(
+  db: Database,
+  actor: Actor,
+  input: NewProjectInput & { gameId?: string },
+  hooks: CreateProjectOptions = {},
 ) {
   requireTier(actor, "tier_1_community", "Submitting a project");
   await guard(actor, "createProject", hooks);
 
-  const ownsRepo = input.repoUrl ? actorOwnsRepo(actor, input.repoUrl) : false;
+  let repoUrl: string | null = null;
+  if (input.repoUrl) {
+    repoUrl = canonicalizeRepoUrl(input.repoUrl);
+    if (!repoUrl) throw new MutationError(400, "That repository URL isn't supported.");
+  }
+  const ownsRepo = repoUrl ? actorOwnsRepo(actor, repoUrl) : false;
 
   const project = await db.transaction(async (tx) => {
+    const gameId = hooks.resolveGameId ? await hooks.resolveGameId(tx) : input.gameId;
+    if (!gameId) throw new MutationError(400, "Pick a game.");
+    const [game] = await tx.select({ id: games.id }).from(games).where(eq(games.id, gameId)).limit(1);
+    if (!game) throw new MutationError(404, "Game not found.");
+
+    if (repoUrl) {
+      const [dupe] = await tx
+        .select({ slug: projects.slug })
+        .from(projects)
+        .where(sql`lower(${projects.repoUrl}) = ${repoUrlKey(repoUrl)}`)
+        .limit(1);
+      if (dupe) throw new MutationError(409, `This repository is already listed as /p/${dupe.slug}.`);
+    }
     if (input.parentProjectId) {
       const [parent] = await tx
         .select({ id: projects.id })
@@ -178,8 +238,18 @@ export async function createProject(
 
     const [row] = await tx
       .insert(projects)
-      .values({ ...input, maintainerUserId: ownsRepo ? actor.id : null })
-      .returning();
+      .values({
+        ...input,
+        gameId,
+        repoUrl,
+        gameVersion: input.gameVersion || null,
+        maintainerUserId: ownsRepo ? actor.id : null,
+      })
+      .returning()
+      .catch((err: unknown) => {
+        if (pgCode(err) === "23505") throw new MutationError(409, "That slug or repository is already listed.");
+        throw err;
+      });
     await tx.insert(projectScoreSummaries).values({ projectId: row!.id }).onConflictDoNothing();
     if (ownsRepo) {
       await tx

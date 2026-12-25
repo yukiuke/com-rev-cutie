@@ -31,3 +31,17 @@ export function parseRepoUrl(value: string): RepoRef | null {
   }
   return { host, owner: parts[0]!, repo: parts[1]! };
 }
+
+/** `https://host/owner/repo` with `.git`, sub-paths, query and fragment dropped. */
+export function canonicalRepoUrl(ref: RepoRef): string {
+  return `https://${ref.host}/${ref.owner}/${ref.repo}`;
+}
+
+/** Canonical form of a repo URL, or null if it isn't a valid allowlisted repo URL. */
+export function canonicalizeRepoUrl(value: string): string | null {
+  const ref = parseRepoUrl(value);
+  return ref ? canonicalRepoUrl(ref) : null;
+}
+
+/** Case-insensitive comparison key, matching the `lower(repo_url)` unique index. */
+export const repoUrlKey = (canonical: string) => canonical.toLowerCase();

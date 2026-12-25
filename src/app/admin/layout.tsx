@@ -26,6 +26,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
     { href: "/admin/reviews", label: "Reviews", key: "r" },
     { href: "/admin/reports", label: "Security reports", key: "s", badge: badges?.reports },
     { href: "/admin/users", label: "Users", key: "u" },
+    ...(can(viewer, "game.edit") ? [{ href: "/admin/games", label: "Games", key: "m" }] : []),
     ...(can(viewer, "ip.ban") ? [{ href: "/admin/ip-bans", label: "IP bans", key: "i" }] : []),
     { href: "/admin/audit", label: "Audit log", key: "a" },
     ...(can(viewer, "settings.edit") ? [{ href: "/admin/settings", label: "Site settings", key: "c" }] : []),

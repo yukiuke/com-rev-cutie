@@ -136,7 +136,9 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
       <div>
         <h3 className="text-lg leading-tight font-bold">{project.name}</h3>
         <p className="mt-0.5 text-sm text-ink/60">
-          {project.gameTitle} <span className="text-ink/40">· {project.gamePlatform}</span>
+          {project.gameTitle}
+          {project.gameVersion && <span title="Targeted game version"> · {project.gameVersion}</span>}{" "}
+          <span className="text-ink/40">· {project.gamePlatform}</span>
         </p>
       </div>
 

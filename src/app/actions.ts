@@ -6,8 +6,25 @@ import { auth, configuredProviders, signIn, signOut } from "@/auth";
 import { gatedActor, requestIp } from "@/lib/api";
 import { db } from "@/lib/db";
 import { LINKABLE_PROVIDERS, unlinkAccount } from "@/lib/services/accounts";
-import { linkForkParent, MutationError, submitReview, submitSecurityReport, type Actor } from "@/lib/services/mutations";
-import { createReviewSchema, createSecurityReportSchema, linkForkParentSchema } from "@/lib/validation/schemas";
+import { eq } from "drizzle-orm";
+import { projectReleases, projects } from "@db/schema";
+import { fetchRepoPreview, type RepoReleaseAsset } from "@/lib/forge";
+import { rateLimit } from "@/lib/rateLimit";
+import { parseRepoUrl } from "@/lib/repoUrl";
+import {
+  linkForkParent,
+  MutationError,
+  publishProjectRelease,
+  submitReview,
+  submitSecurityReport,
+  type Actor,
+} from "@/lib/services/mutations";
+import {
+  createReleaseSchema,
+  createReviewSchema,
+  createSecurityReportSchema,
+  linkForkParentSchema,
+} from "@/lib/validation/schemas";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
 
@@ -54,6 +71,59 @@ export async function linkForkParentAction(slug: string, raw: unknown): Promise<
     const input = linkForkParentSchema.parse(raw);
     await linkForkParent(db(), actor, input);
     return "Fork parent linked.";
+  });
+}
+
+export interface ReleaseOption {
+  tag: string;
+  publishedAt: string | null;
+  assets: RepoReleaseAsset[];
+}
+
+/** Repo releases not yet indexed, for the maintainer's publish form. */
+export async function releaseOptionsAction(
+  projectId: string,
+): Promise<{ ok: true; options: ReleaseOption[] } | { ok: false; error: string }> {
+  try {
+    const actor = await gatedActor(await requestIp(), { allowReadOnly: true });
+    const id = z.uuid().parse(projectId);
+    const [project] = await db()
+      .select({ repoUrl: projects.repoUrl, maintainerUserId: projects.maintainerUserId })
+      .from(projects)
+      .where(eq(projects.id, id))
+      .limit(1);
+    if (!project) throw new MutationError(404, "Project not found.");
+    if (project.maintainerUserId !== actor.id) throw new MutationError(403, "Only the maintainer can publish releases.");
+    const ref = project.repoUrl ? parseRepoUrl(project.repoUrl) : null;
+    if (!ref) return { ok: true, options: [] };
+
+    const rl = await rateLimit("repoPreview", actor.id);
+    if (!rl.allowed) throw new MutationError(429, "Too many lookups. Try again shortly.");
+    const preview = await fetchRepoPreview(ref).catch(() => {
+      throw new MutationError(400, `Couldn't reach ${ref.host} right now. Enter the tag by hand.`);
+    });
+    const known = new Set(
+      (
+        await db()
+          .select({ tag: projectReleases.versionTag })
+          .from(projectReleases)
+          .where(eq(projectReleases.projectId, id))
+      ).map((r) => r.tag),
+    );
+    const options = (preview?.releases ?? []).filter(
+      (r) => !known.has(r.tag) && createReleaseSchema.shape.versionTag.safeParse(r.tag).success,
+    );
+    return { ok: true, options };
+  } catch (err) {
+    return toActionError(err) as Promise<{ ok: false; error: string }>;
+  }
+}
+
+export async function publishReleaseAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = createReleaseSchema.parse(raw);
+    const release = await publishProjectRelease(db(), actor, input);
+    return `Published ${release.versionTag}.${release.sha256Hash ? " The hash will be checked on VirusTotal shortly." : ""}`;
   });
 }
 

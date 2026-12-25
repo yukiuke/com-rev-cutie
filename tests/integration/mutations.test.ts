@@ -161,7 +161,7 @@ describe("project creation and maintainer verification", () => {
         name: "Someone Else's Fork",
         summary: "Submitted by a community member.",
         type: "mod",
-        repoUrl: "https://github.com/another-owner/repo",
+        repoUrl: `https://github.com/another-owner-${run}/repo`,
         isOpenSource: true,
         isAssetFree: true,
         aiAssistedTag: false,

@@ -58,6 +58,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   varchar
 } from "drizzle-orm/pg-core";
@@ -134,7 +135,11 @@ var games = pgTable(
     slug: varchar("slug", { length: 120 }).notNull().unique(),
     title: varchar("title", { length: 200 }).notNull(),
     originalPlatform: varchar("original_platform", { length: 40 }).notNull(),
-    releaseYear: smallint("release_year")
+    releaseYear: smallint("release_year"),
+    /** Wikidata item (e.g. Q1059542); preferred catalog identity. */
+    wikidataId: varchar("wikidata_id", { length: 16 }).unique(),
+    /** IGDB numeric game id; fallback catalog identity. */
+    igdbId: integer("igdb_id").unique()
   },
   (t) => [index("idx_games_title_trgm").using("gin", sql`${t.title} gin_trgm_ops`)]
 );
@@ -151,6 +156,8 @@ var projects = pgTable(
     name: varchar("name", { length: 200 }).notNull(),
     summary: varchar("summary", { length: 280 }).notNull(),
     type: projectType("type").notNull(),
+    /** Region / revision / ROM set the project targets, e.g. "Rev A (990608)". */
+    gameVersion: varchar("game_version", { length: 80 }),
     repoUrl: text("repo_url"),
     isOpenSource: boolean("is_open_source").notNull().default(false),
     hasCiBuilds: boolean("has_ci_builds").notNull().default(false),
@@ -162,7 +169,8 @@ var projects = pgTable(
   (t) => [
     index("idx_projects_game_type").on(t.gameId, t.type),
     index("idx_projects_parent").on(t.parentProjectId),
-    index("idx_projects_name_trgm").using("gin", sql`${t.name} gin_trgm_ops`)
+    index("idx_projects_name_trgm").using("gin", sql`${t.name} gin_trgm_ops`),
+    uniqueIndex("uniq_projects_repo_url").on(sql`lower(${t.repoUrl})`).where(sql`${t.repoUrl} IS NOT NULL`)
   ]
 );
 var projectReleases = pgTable(
@@ -436,6 +444,9 @@ var envSchema = z.object({
   GITHUB_API_TOKEN: optional,
   GITLAB_API_TOKEN: optional,
   VIRUSTOTAL_API_KEY: optional,
+  /** Twitch app credentials for the IGDB fallback game catalog; both or neither. */
+  IGDB_CLIENT_ID: optional,
+  IGDB_CLIENT_SECRET: optional,
   /** Proxies in front of the app that append to X-Forwarded-For; 0 disables IP capture and IP bans. */
   TRUSTED_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
   IP_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(90)
@@ -567,6 +578,8 @@ var RATE_LIMITS = {
   submitReview: { limit: 10, windowMs: 36e5 },
   securityReport: { limit: 5, windowMs: 24 * 36e5 },
   linkFork: { limit: 20, windowMs: 36e5 },
+  repoPreview: { limit: 20, windowMs: 6e5 },
+  gameSearch: { limit: 60, windowMs: 6e4 },
   steamLogin: { limit: 20, windowMs: 6e5 }
 };
 
@@ -595,6 +608,7 @@ var ratingSchema = z3.number().min(1).max(5).refine((v) => Number.isInteger(v * 
 var projectTypeSchema = z3.enum(PROJECT_TYPES);
 var targetOsSchema = z3.enum(TARGET_OS);
 var cpuArchSchema = z3.enum(CPU_ARCH);
+var gameVersionSchema = z3.string().trim().max(80).regex(/^[\p{L}\p{N} .,:;/()'+&#_-]*$/u, "game version may only contain letters, digits, spaces and . , : ; / ( ) ' + & # _ -").transform((v) => v.replace(/\s+/g, " ") || void 0).optional();
 var createProjectSchema = z3.strictObject({
   gameId: z3.uuid(),
   parentProjectId: z3.uuid().optional(),
@@ -602,11 +616,30 @@ var createProjectSchema = z3.strictObject({
   name: z3.string().trim().min(2).max(200),
   summary: z3.string().trim().min(10).max(280),
   type: projectTypeSchema,
+  gameVersion: gameVersionSchema,
   repoUrl: repoUrlSchema.optional(),
   isOpenSource: z3.boolean().default(false),
   isAssetFree: z3.boolean().default(true),
   aiAssistedTag: z3.boolean().default(false)
 });
+var platformChoice = z3.string().trim().min(1).max(40).optional();
+var gameChoiceSchema = z3.discriminatedUnion("kind", [
+  z3.strictObject({ kind: z3.literal("local"), id: z3.uuid() }),
+  z3.strictObject({
+    kind: z3.literal("wikidata"),
+    qid: z3.string().regex(/^Q[1-9][0-9]{0,12}$/, "invalid Wikidata ID"),
+    platform: platformChoice
+  }),
+  z3.strictObject({ kind: z3.literal("igdb"), id: z3.number().int().positive().max(2147483647), platform: platformChoice })
+]);
+var submitProjectSchema = createProjectSchema.omit({ gameId: true, isOpenSource: true, isAssetFree: true, aiAssistedTag: true }).extend({
+  game: gameChoiceSchema,
+  isAssetFree: z3.boolean({ error: "Say whether the project ships copyrighted game assets." }),
+  aiAssistedTag: z3.boolean({ error: "Say whether the project is AI-assisted." })
+});
+var repoPreviewSchema = z3.strictObject({ repoUrl: repoUrlSchema });
+var gameSearchSchema = z3.strictObject({ q: z3.string().trim().min(2).max(100) });
+var slugCheckSchema = z3.strictObject({ slug: slugSchema });
 var createReleaseSchema = z3.strictObject({
   projectId: z3.uuid(),
   versionTag: z3.string().trim().min(1).max(64).regex(/^[A-Za-z0-9._+-]+$/, "version tag may only contain letters, digits, . _ + -"),
@@ -690,7 +723,7 @@ var cidrSchema = z3.string().trim().toLowerCase().max(64).transform((value, ctx)
   }
   return `${ip}/${prefix}`;
 });
-var optionalNote = (max) => z3.string().trim().max(max).optional().transform((v) => v || void 0);
+var optionalNote = (max) => z3.string().trim().max(max).transform((v) => v || void 0).optional();
 var reasonSchema = z3.string().trim().min(3, "Give a reason (3+ characters).").max(500);
 var idList = z3.array(z3.uuid()).min(1).max(100);
 var expiringBan = {
@@ -776,6 +809,23 @@ var adminIpBansQuerySchema = z3.object({
   status: z3.enum(["active", "all"]).catch("active"),
   page
 });
+var adminGamesQuerySchema = z3.object({
+  q: search,
+  linked: z3.enum(["all", "unlinked"]).catch("all"),
+  page
+});
+var qidField = z3.string().trim().toUpperCase().regex(/^(Q[1-9][0-9]{0,12})?$/, "Wikidata IDs look like Q5230754").transform((v) => v || null);
+var igdbField = z3.union([z3.literal(""), z3.coerce.number().int().positive().max(2147483647)]).transform((v) => v === "" ? null : v);
+var gameFields = {
+  title: z3.string().trim().min(1).max(200),
+  originalPlatform: z3.string().trim().min(1).max(40),
+  releaseYear: z3.union([z3.literal(""), z3.coerce.number().int().min(1950).max(2100)]).transform((v) => v === "" ? null : v),
+  wikidataId: qidField,
+  igdbId: igdbField
+};
+var createGameSchema = z3.strictObject({ ...gameFields, note: optionalNote(500) });
+var updateGameSchema = z3.strictObject({ gameId: z3.uuid(), ...gameFields, note: optionalNote(500) });
+var mergeGamesSchema = z3.strictObject({ sourceId: z3.uuid(), targetId: z3.uuid(), note: optionalNote(500) }).refine((v) => v.sourceId !== v.targetId, { message: "Pick two different games.", path: ["targetId"] });
 
 // src/lib/repoUrl.ts
 var SEGMENT = /^[A-Za-z0-9._-]+$/;
@@ -846,7 +896,9 @@ var PERMISSIONS = [
   "ip.view",
   "ip.ban",
   "role.grant",
-  "settings.edit"
+  "settings.edit",
+  "game.edit",
+  "game.merge"
 ];
 var MODERATOR = [
   "admin.access",
@@ -856,7 +908,8 @@ var MODERATOR = [
   "flag.create",
   "flag.resolve",
   "report.moderate",
-  "user.ban"
+  "user.ban",
+  "game.edit"
 ];
 var GRANTS = {
   user: /* @__PURE__ */ new Set(),
@@ -1125,32 +1178,105 @@ async function recalculateProject(db2, projectId) {
 
 // src/worker/jobs/syncRepoTelemetry.ts
 import { and as and5, desc, eq as eq4, isNotNull as isNotNull2 } from "drizzle-orm";
-import { z as z4 } from "zod";
-var TIMEOUT_MS = 1e4;
-async function getJson(url, schema, headers) {
+import { z as z8 } from "zod";
+
+// src/lib/forge/codeberg.ts
+import { z as z5 } from "zod";
+
+// src/lib/forge/client.ts
+var FORGE_TIMEOUT_MS = 1e4;
+function userAgent() {
+  const site = env().AUTH_URL;
+  return `com-rev-cutie/0.1 (${site ? `+${site}; ` : ""}project catalog bot)`;
+}
+var UpstreamError = class extends Error {
+  constructor(host, status) {
+    super(`GET ${host} failed: ${status}`);
+    this.host = host;
+    this.status = status;
+  }
+  host;
+  status;
+};
+async function getJson(url, schema, headers3 = {}, opts = {}) {
   const res = await fetch(url, {
-    headers: { Accept: "application/json", "User-Agent": "com-rev-cutie-worker", ...headers },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    method: opts.method ?? "GET",
+    body: opts.body,
+    headers: { Accept: "application/json", "User-Agent": userAgent(), ...headers3 },
+    signal: AbortSignal.timeout(opts.timeoutMs ?? FORGE_TIMEOUT_MS),
     redirect: "error"
   });
   if (res.status === 404) return null;
-  if (!res.ok) throw new Error(`GET ${new URL(url).host} failed: ${res.status}`);
+  if (!res.ok) throw new UpstreamError(new URL(url).host, res.status);
   return schema.parse(await res.json());
 }
+
+// src/lib/forge/types.ts
+import { z as z4 } from "zod";
+var README_MAX_BYTES = 8 * 1024;
 var isoDate = z4.string().transform((s) => new Date(s));
-var releaseShape = z4.object({
-  tag_name: z4.string().max(64),
+var clippedText = (max) => z4.string().nullable().optional().transform((s) => s ? s.trim().slice(0, max) || null : null);
+var topicList = z4.array(z4.string()).nullable().optional().transform((t) => (t ?? []).slice(0, 30).map((s) => s.slice(0, 50).toLowerCase()));
+var tagName = z4.string().max(64);
+
+// src/lib/forge/codeberg.ts
+var base = (ref) => `https://codeberg.org/api/v1/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
+var releaseShape = z5.object({
+  tag_name: tagName,
   published_at: isoDate.nullable().optional()
 });
-async function fetchGitHub(ref) {
+async function fetchCodebergTelemetry(ref) {
+  const [repo, release, woodpecker, forgejo] = await Promise.all([
+    getJson(base(ref), z5.object({ updated_at: isoDate.nullable() }), {}),
+    getJson(`${base(ref)}/releases/latest`, releaseShape, {}),
+    getJson(`${base(ref)}/contents/.woodpecker.yml`, z5.object({ name: z5.string() }), {}),
+    getJson(`${base(ref)}/contents/.forgejo/workflows`, z5.array(z5.object({ name: z5.string() })), {})
+  ]);
+  return {
+    lastCommitAt: repo?.updated_at ?? null,
+    isOpenSource: null,
+    hasCiBuilds: woodpecker !== null || (forgejo?.length ?? 0) > 0,
+    latestRelease: release ? { tag: release.tag_name, publishedAt: release.published_at ?? /* @__PURE__ */ new Date() } : null
+  };
+}
+var repoShape = z5.object({
+  name: z5.string().max(255),
+  description: clippedText(1e3),
+  topics: topicList,
+  licenses: z5.array(z5.string()).nullable().optional(),
+  fork: z5.boolean().optional().default(false),
+  parent: z5.object({ html_url: z5.string() }).nullable().optional(),
+  archived: z5.boolean().optional().default(false),
+  default_branch: z5.string().max(255).nullable().optional()
+});
+var releasesShape = z5.array(
+  z5.object({
+    tag_name: tagName,
+    published_at: z5.string().nullable().optional(),
+    draft: z5.boolean().optional(),
+    assets: z5.array(z5.object({ name: z5.string().max(255) })).optional().default([])
+  })
+);
+
+// src/lib/forge/github.ts
+import { z as z6 } from "zod";
+function headers() {
   const token = env().GITHUB_API_TOKEN;
-  const headers = { "X-GitHub-Api-Version": "2022-11-28" };
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const base = `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
+  const h = { "X-GitHub-Api-Version": "2022-11-28" };
+  if (token) h.Authorization = `Bearer ${token}`;
+  return h;
+}
+var base2 = (ref) => `https://api.github.com/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
+var releaseShape2 = z6.object({
+  tag_name: tagName,
+  published_at: isoDate.nullable().optional()
+});
+async function fetchGitHubTelemetry(ref) {
+  const h = headers();
   const [repo, workflows, release] = await Promise.all([
-    getJson(base, z4.object({ pushed_at: isoDate.nullable(), license: z4.object({}).loose().nullable() }), headers),
-    getJson(`${base}/actions/workflows?per_page=1`, z4.object({ total_count: z4.number() }), headers),
-    getJson(`${base}/releases/latest`, releaseShape, headers)
+    getJson(base2(ref), z6.object({ pushed_at: isoDate.nullable(), license: z6.object({}).loose().nullable() }), h),
+    getJson(`${base2(ref)}/actions/workflows?per_page=1`, z6.object({ total_count: z6.number() }), h),
+    getJson(`${base2(ref)}/releases/latest`, releaseShape2, h)
   ]);
   return {
     lastCommitAt: repo?.pushed_at ?? null,
@@ -1159,30 +1285,54 @@ async function fetchGitHub(ref) {
     latestRelease: release ? { tag: release.tag_name, publishedAt: release.published_at ?? /* @__PURE__ */ new Date() } : null
   };
 }
-async function fetchGitLab(ref) {
+var repoPreviewShape = z6.object({
+  name: z6.string().max(200),
+  description: clippedText(1e3),
+  topics: topicList,
+  license: z6.object({ spdx_id: z6.string().nullable().optional(), name: z6.string().nullable().optional() }).nullable(),
+  fork: z6.boolean(),
+  parent: z6.object({ html_url: z6.string() }).nullable().optional(),
+  archived: z6.boolean().optional().default(false),
+  default_branch: z6.string().max(255).nullable().optional()
+});
+var releasesShape2 = z6.array(
+  z6.object({
+    tag_name: tagName,
+    published_at: z6.string().nullable().optional(),
+    draft: z6.boolean().optional(),
+    assets: z6.array(z6.object({ name: z6.string().max(255), digest: z6.string().nullable().optional() })).optional().default([])
+  })
+);
+
+// src/lib/forge/gitlab.ts
+import { z as z7 } from "zod";
+function headers2() {
   const token = env().GITLAB_API_TOKEN;
-  const headers = token ? { "PRIVATE-TOKEN": token } : {};
-  const base = `https://gitlab.com/api/v4/projects/${encodeURIComponent(`${ref.owner}/${ref.repo}`)}`;
+  return token ? { "PRIVATE-TOKEN": token } : {};
+}
+var base3 = (ref) => `https://gitlab.com/api/v4/projects/${encodeURIComponent(`${ref.owner}/${ref.repo}`)}`;
+async function fetchGitLabTelemetry(ref) {
+  const h = headers2();
   const repo = await getJson(
-    `${base}?license=true`,
-    z4.object({
+    `${base3(ref)}?license=true`,
+    z7.object({
       last_activity_at: isoDate.nullable(),
-      default_branch: z4.string().nullable().optional(),
-      license: z4.object({}).loose().nullable().optional()
+      default_branch: z7.string().nullable().optional(),
+      license: z7.object({}).loose().nullable().optional()
     }),
-    headers
+    h
   );
   if (!repo) return { lastCommitAt: null, isOpenSource: null, hasCiBuilds: null, latestRelease: null };
   const [ciFile, releases] = await Promise.all([
     repo.default_branch ? getJson(
-      `${base}/repository/files/${encodeURIComponent(".gitlab-ci.yml")}?ref=${encodeURIComponent(repo.default_branch)}`,
-      z4.object({ file_name: z4.string() }),
-      headers
+      `${base3(ref)}/repository/files/${encodeURIComponent(".gitlab-ci.yml")}?ref=${encodeURIComponent(repo.default_branch)}`,
+      z7.object({ file_name: z7.string() }),
+      h
     ) : null,
     getJson(
-      `${base}/releases?per_page=1`,
-      z4.array(z4.object({ tag_name: z4.string().max(64), released_at: isoDate.nullable().optional() })),
-      headers
+      `${base3(ref)}/releases?per_page=1`,
+      z7.array(z7.object({ tag_name: tagName, released_at: isoDate.nullable().optional() })),
+      h
     )
   ]);
   const first = releases?.[0];
@@ -1193,25 +1343,37 @@ async function fetchGitLab(ref) {
     latestRelease: first ? { tag: first.tag_name, publishedAt: first.released_at ?? /* @__PURE__ */ new Date() } : null
   };
 }
-async function fetchCodeberg(ref) {
-  const base = `https://codeberg.org/api/v1/repos/${encodeURIComponent(ref.owner)}/${encodeURIComponent(ref.repo)}`;
-  const [repo, release, woodpecker, forgejo] = await Promise.all([
-    getJson(base, z4.object({ updated_at: isoDate.nullable() }), {}),
-    getJson(`${base}/releases/latest`, releaseShape, {}),
-    getJson(`${base}/contents/.woodpecker.yml`, z4.object({ name: z4.string() }), {}),
-    getJson(`${base}/contents/.forgejo/workflows`, z4.array(z4.object({ name: z4.string() })), {})
-  ]);
-  return {
-    lastCommitAt: repo?.updated_at ?? null,
-    isOpenSource: null,
-    hasCiBuilds: woodpecker !== null || (forgejo?.length ?? 0) > 0,
-    latestRelease: release ? { tag: release.tag_name, publishedAt: release.published_at ?? /* @__PURE__ */ new Date() } : null
-  };
-}
-var vtResponse = z4.object({
-  data: z4.object({
-    attributes: z4.object({
-      last_analysis_stats: z4.record(z4.string(), z4.number())
+var projectShape = z7.object({
+  name: z7.string().max(255),
+  path: z7.string().max(255),
+  description: clippedText(1e3),
+  topics: topicList,
+  license: z7.object({ key: z7.string().nullable().optional(), name: z7.string().nullable().optional() }).nullable().optional(),
+  forked_from_project: z7.object({ web_url: z7.string() }).nullable().optional(),
+  archived: z7.boolean().optional().default(false),
+  default_branch: z7.string().max(255).nullable().optional()
+});
+var releasesShape3 = z7.array(
+  z7.object({
+    tag_name: tagName,
+    released_at: z7.string().nullable().optional(),
+    assets: z7.object({ links: z7.array(z7.object({ name: z7.string().max(255) })).optional().default([]) }).optional()
+  })
+);
+
+// src/lib/forge/index.ts
+var TELEMETRY = {
+  "github.com": fetchGitHubTelemetry,
+  "gitlab.com": fetchGitLabTelemetry,
+  "codeberg.org": fetchCodebergTelemetry
+};
+var fetchRepoTelemetry = (ref) => TELEMETRY[ref.host](ref);
+
+// src/worker/jobs/syncRepoTelemetry.ts
+var vtResponse = z8.object({
+  data: z8.object({
+    attributes: z8.object({
+      last_analysis_stats: z8.record(z8.string(), z8.number())
     })
   })
 });
@@ -1232,8 +1394,7 @@ async function syncRepoTelemetry(db2, projectId) {
   let changed = false;
   const ref = project.repoUrl ? parseRepoUrl(project.repoUrl) : null;
   if (ref) {
-    const fetcher = { "github.com": fetchGitHub, "gitlab.com": fetchGitLab, "codeberg.org": fetchCodeberg }[ref.host];
-    const t = await fetcher(ref);
+    const t = await fetchRepoTelemetry(ref);
     const patch = {};
     if (t.lastCommitAt) patch.lastCommitAt = t.lastCommitAt;
     if (t.isOpenSource !== null && t.isOpenSource !== project.isOpenSource) patch.isOpenSource = t.isOpenSource;
