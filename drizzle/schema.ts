@@ -245,6 +245,21 @@ export const reviews = pgTable(
   ],
 );
 
+/** One helpful vote per user per review. `reviews.helpful_upvotes` is the row count. */
+export const reviewHelpfulVotes = pgTable(
+  "review_helpful_votes",
+  {
+    reviewId: uuid("review_id")
+      .notNull()
+      .references(() => reviews.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ name: "review_helpful_votes_review_id_user_id_pk", columns: [t.reviewId, t.userId] })],
+);
+
 // ============================================================================
 // 5. EVIDENCE-GATED SECURITY REPORTS
 // ============================================================================

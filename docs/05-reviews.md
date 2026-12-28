@@ -29,6 +29,7 @@ Plus up to three **tags** from a fixed list (60 FPS, Zero Input Lag, Rollback, W
 | Maintainer's own project | Allowed, but weight is 0 and it's displayed as a "Maintainer note" |
 | Rate limit | 10 reviews per hour per user |
 | Removed reviews | Staff can remove a review; it disappears from the page and from scoring, and still blocks a re-post on the same release |
+| Helpful votes | Any signed-in user may mark someone else's visible review helpful, once, and may remove that vote. Authors cannot vote on their own review. Removed reviews cannot be voted on. Rate limit: 60 vote changes per hour. |
 
 ## User flow: writing a review
 
@@ -94,8 +95,9 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 │ Setup notes in mint text…                    │ │ [WIN · x86_64] [v1.4] [60 FPS] [ROLLBACK]               │
 │ ┌ Latest release v1.4 · SHA-256 ───────────┐ │ │ Review text…                                            │
 │ │ a1b2c3…                                  │ │ │ ┌Perf 4.5┐┌Orig 4.0┐┌Comp 4.5┐┌Setup 4.0┐               │
-│ └──────────────────────────────────────────┘ │ │ 3 found helpful                     1 week ago          │
+│ └──────────────────────────────────────────┘ │ │ [Helpful · 3]                       1 week ago          │
 │ Maintainer ratings carry zero weight.        │ └─────────────────────────────────────────────────────────┘
+│ [Helpful]                                    │
 └──────────────────────────────────────────────┘
 ┌─ Community review (1 column) ┐
 │ @carol                4.0  ⓘ │
@@ -103,7 +105,7 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 │ [STEAMOS · x86_64] [v1.3]    │
 │ Review text, clamped to 4    │
 │ lines…                       │
-│ 3 weeks ago                  │
+│ [Helpful]           3 weeks ago │
 └──────────────────────────────┘
 ```
 
@@ -112,6 +114,7 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 - Tag pills are mint on dark maintainer tiles and lavender on light tiles, following the palette rule that mint is never text on a light surface.
 - "No reviews match these filters yet." shows when filters exclude everything.
 - The page loads up to 200 visible reviews, sorted by helpful votes, then newest.
+- Each tile shows **Helpful** or **Helpful · N**. Signed-in viewers who did not write the review get a toggle button; signed-out viewers and the author see the count only. A vote writes a `review_helpful_votes` row, sets `helpful_upvotes` to that count, and enqueues recalculation. Maintainer notes may receive votes; their weight stays 0.
 - The wall's heading counts every visible review, including maintainer notes, so it can be higher than the "weighted reviews" count in the hero.
 
 ## Technical flow: submitting a review
@@ -154,5 +157,4 @@ The same operation is available as JSON at `POST /api/reviews` with body `{"kind
 
 ## Known gaps
 
-- **Helpful votes have no UI.** `helpful_upvotes` adds up to +0.25 to a reviewer's weight and sorts the wall, and developer tiles show "N found helpful", but nothing on the site lets users vote. Only the seed script sets the column.
 - **No editing.** Authors can't edit or withdraw a review. Because of the one-per-release rule, the only way to update an opinion is to review a newer release.

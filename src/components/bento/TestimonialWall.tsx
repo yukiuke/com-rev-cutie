@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useTransition } from "react";
 import type { TargetOs } from "@db/schema";
+import { setReviewHelpfulAction } from "@/app/actions";
 import type { ReleaseInfo, ReviewInfo } from "@/lib/queries";
 import { OS_LABELS } from "@/lib/constants";
 import { osShort, relativeTime, tagLabel, TIER_LABEL } from "@/lib/format";
@@ -56,7 +57,74 @@ function ContextPills({ review, dark = false }: { review: ReviewInfo; dark?: boo
   );
 }
 
-function MaintainerTile({ review, latest }: { review: ReviewInfo; latest: ReleaseInfo | undefined }) {
+function helpfulLabel(count: number) {
+  return count > 0 ? `Helpful · ${count}` : "Helpful";
+}
+
+function HelpfulControl({
+  review,
+  slug,
+  dark = false,
+}: {
+  review: ReviewInfo;
+  slug: string;
+  dark?: boolean;
+}) {
+  const { session } = useUserContext();
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const label = helpfulLabel(review.helpfulUpvotes);
+  const muted = dark ? "text-card/50" : "text-ink/50";
+
+  if (!session || review.isOwn) {
+    return <span className={`text-[11px] ${muted}`}>{label}</span>;
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <button
+        type="button"
+        disabled={pending}
+        aria-pressed={review.votedByViewer}
+        className={`pill cursor-pointer border text-[11px] transition disabled:opacity-50 ${
+          review.votedByViewer
+            ? dark
+              ? "border-safe bg-safe text-ink"
+              : "border-ink bg-ink text-card"
+            : dark
+              ? "border-card/20 bg-card/10 text-card hover:border-cta"
+              : "border-ink/10 bg-card text-ink/70 hover:border-cta"
+        }`}
+        onClick={() => {
+          startTransition(async () => {
+            const res = await setReviewHelpfulAction(slug, {
+              reviewId: review.id,
+              helpful: !review.votedByViewer,
+            });
+            setError(res.ok ? null : res.error);
+          });
+        }}
+      >
+        {pending ? "Saving…" : label}
+      </button>
+      {error && (
+        <span className={`text-[11px] ${muted}`} role="status">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function MaintainerTile({
+  review,
+  latest,
+  slug,
+}: {
+  review: ReviewInfo;
+  latest: ReleaseInfo | undefined;
+  slug: string;
+}) {
   return (
     <article className="tile-dark flex flex-col gap-3 p-5 sm:col-span-2">
       <header className="flex items-center justify-between gap-2">
@@ -78,11 +146,12 @@ function MaintainerTile({ review, latest }: { review: ReviewInfo; latest: Releas
         </div>
       )}
       <p className="text-[11px] text-card/50">Maintainer ratings are shown but carry zero weight in scores.</p>
+      <HelpfulControl review={review} slug={slug} dark />
     </article>
   );
 }
 
-function DeveloperTile({ review }: { review: ReviewInfo }) {
+function DeveloperTile({ review, slug }: { review: ReviewInfo; slug: string }) {
   return (
     <article className="tile flex flex-col gap-3 border-l-4 border-l-cta p-5 sm:col-span-2">
       <header className="flex items-center justify-between gap-2">
@@ -112,15 +181,15 @@ function DeveloperTile({ review }: { review: ReviewInfo }) {
           </div>
         ))}
       </dl>
-      <footer className="flex justify-between text-[11px] text-ink/50">
-        <span>{review.helpfulUpvotes} found helpful</span>
+      <footer className="flex items-center justify-between gap-2 text-[11px] text-ink/50">
+        <HelpfulControl review={review} slug={slug} />
         <span>{relativeTime(review.createdAt)}</span>
       </footer>
     </article>
   );
 }
 
-function CommunityTile({ review }: { review: ReviewInfo }) {
+function CommunityTile({ review, slug }: { review: ReviewInfo; slug: string }) {
   return (
     <article className="tile flex flex-col gap-2 p-4">
       <header className="flex items-center justify-between gap-2">
@@ -135,7 +204,10 @@ function CommunityTile({ review }: { review: ReviewInfo }) {
       )}
       <ContextPills review={review} />
       {review.body && <p className="line-clamp-4 text-sm whitespace-pre-line text-ink/80">{review.body}</p>}
-      <footer className="mt-auto text-[11px] text-ink/50">{relativeTime(review.createdAt)}</footer>
+      <footer className="mt-auto flex items-center justify-between gap-2 text-[11px] text-ink/50">
+        <HelpfulControl review={review} slug={slug} />
+        <span>{relativeTime(review.createdAt)}</span>
+      </footer>
     </article>
   );
 }
@@ -163,7 +235,15 @@ function FilterPill({
   );
 }
 
-export function TestimonialWall({ reviews, releases }: { reviews: ReviewInfo[]; releases: ReleaseInfo[] }) {
+export function TestimonialWall({
+  reviews,
+  releases,
+  slug,
+}: {
+  reviews: ReviewInfo[];
+  releases: ReleaseInfo[];
+  slug: string;
+}) {
   const { os: viewerOs } = useUserContext();
   const [os, setOs] = useState<TargetOs | "all">("all");
   const [version, setVersion] = useState<string | "all">("all");
@@ -215,13 +295,13 @@ export function TestimonialWall({ reviews, releases }: { reviews: ReviewInfo[]; 
 
       <div className="grid grid-flow-row-dense grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {maintainerNotes.map((r) => (
-          <MaintainerTile key={r.id} review={r} latest={latest} />
+          <MaintainerTile key={r.id} review={r} latest={latest} slug={slug} />
         ))}
         {developers.map((r) => (
-          <DeveloperTile key={r.id} review={r} />
+          <DeveloperTile key={r.id} review={r} slug={slug} />
         ))}
         {community.map((r) => (
-          <CommunityTile key={r.id} review={r} />
+          <CommunityTile key={r.id} review={r} slug={slug} />
         ))}
       </div>
       {visible.length === 0 && (

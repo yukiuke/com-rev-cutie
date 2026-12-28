@@ -16,6 +16,7 @@ import {
   linkForkParent,
   MutationError,
   publishProjectRelease,
+  setReviewHelpful,
   submitReview,
   submitSecurityReport,
   type Actor,
@@ -26,6 +27,7 @@ import {
   createReviewSchema,
   createSecurityReportSchema,
   linkForkParentSchema,
+  voteReviewSchema,
 } from "@/lib/validation/schemas";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
@@ -73,6 +75,14 @@ export async function linkForkParentAction(slug: string, raw: unknown): Promise<
     const input = linkForkParentSchema.parse(raw);
     await linkForkParent(db(), actor, input);
     return "Fork parent linked.";
+  });
+}
+
+export async function setReviewHelpfulAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = voteReviewSchema.parse(raw);
+    await setReviewHelpful(db(), actor, input);
+    return input.helpful ? "Marked helpful." : "Vote removed.";
   });
 }
 

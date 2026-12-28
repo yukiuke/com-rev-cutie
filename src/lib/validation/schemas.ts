@@ -178,6 +178,8 @@ export const linkForkParentSchema = z.strictObject({
 
 export const claimProjectSchema = z.strictObject({ projectId: z.uuid() });
 
+export const voteReviewSchema = z.strictObject({ reviewId: z.uuid(), helpful: z.boolean() });
+
 const csvEnum = <T extends readonly [string, ...string[]]>(values: T) =>
   z
     .string()
@@ -418,6 +420,7 @@ export type SubmitProjectInput = z.output<typeof submitProjectSchema>;
 export type CreateReleaseInput = z.infer<typeof createReleaseSchema>;
 export type CreateReviewInput = z.infer<typeof createReviewSchema>;
 export type CreateSecurityReportInput = z.infer<typeof createSecurityReportSchema>;
+export type VoteReviewInput = z.infer<typeof voteReviewSchema>;
 export type ModerateSecurityReportInput = z.infer<typeof moderateSecurityReportSchema>;
 export type ProjectSearchInput = z.infer<typeof projectSearchSchema>;
 export type RemoveReviewInput = z.infer<typeof removeReviewSchema>;
