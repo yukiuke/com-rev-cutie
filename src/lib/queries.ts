@@ -49,6 +49,9 @@ export interface ProjectCard {
 
 export const CARD_HISTORY_DAYS = 30;
 
+/** Visible reviews: not staff-removed and not withdrawn by the author. */
+export const reviewIsPublic = and(isNull(reviews.removedAt), isNull(reviews.withdrawnAt));
+
 /**
  * Lower bound for a history window starting at `start`: the last snapshot on or before `start`
  * (so carry-forward has a starting value), or `start` itself when none exists.
@@ -214,6 +217,7 @@ async function getPulseDistributions() {
         ON r.created_at >= d.day AT TIME ZONE 'UTC'
        AND r.created_at < (d.day + INTERVAL '1 day') AT TIME ZONE 'UTC'
        AND r.removed_at IS NULL
+       AND r.withdrawn_at IS NULL
       GROUP BY d.day
       ORDER BY d.day
     `),
@@ -261,10 +265,10 @@ export async function getEcosystemPulse(): Promise<EcosystemPulse> {
   }>(sql`
     SELECT
       (SELECT COUNT(*)::int FROM ${projects}) AS projects,
-      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.removedAt} IS NULL) AS reviews,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.removedAt} IS NULL AND ${reviews.withdrawnAt} IS NULL) AS reviews,
       (SELECT COUNT(*)::int FROM ${users} WHERE ${users.tier} IN ('tier_2_developer', 'tier_3_maintainer')) AS verified_developers,
       (SELECT AVG(${projectScoreSummaries.securityTrustIndex})::float FROM ${projectScoreSummaries}) AS avg_trust_index,
-      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days' AND ${reviews.removedAt} IS NULL) AS reviews_this_week,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days' AND ${reviews.removedAt} IS NULL AND ${reviews.withdrawnAt} IS NULL) AS reviews_this_week,
       (SELECT COUNT(*)::int FROM ${projects} WHERE ${projects.parentProjectId} IS NOT NULL) AS forks
   `),
     getPulseDistributions(),
@@ -440,7 +444,7 @@ export async function getProjectDetail(slug: string, viewerId?: string) {
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
       .innerJoin(projectReleases, eq(projectReleases.id, reviews.releaseId))
-      .where(and(eq(reviews.projectId, project.id), isNull(reviews.removedAt)))
+      .where(and(eq(reviews.projectId, project.id), reviewIsPublic))
       .orderBy(desc(reviews.helpfulUpvotes), desc(reviews.createdAt))
       .limit(200),
     getLineage(project.id),

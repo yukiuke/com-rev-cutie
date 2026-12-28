@@ -19,6 +19,8 @@ import {
   setReviewHelpful,
   submitReview,
   submitSecurityReport,
+  updateReview,
+  withdrawReview,
   type Actor,
 } from "@/lib/services/mutations";
 import {
@@ -27,7 +29,9 @@ import {
   createReviewSchema,
   createSecurityReportSchema,
   linkForkParentSchema,
+  updateReviewSchema,
   voteReviewSchema,
+  withdrawReviewSchema,
 } from "@/lib/validation/schemas";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
@@ -59,6 +63,22 @@ export async function submitReviewAction(slug: string, raw: unknown): Promise<Ac
     const input = createReviewSchema.parse(raw);
     await submitReview(db(), actor, input);
     return "Review submitted. Scores will refresh in a few seconds.";
+  });
+}
+
+export async function updateReviewAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = updateReviewSchema.parse(raw);
+    await updateReview(db(), actor, input);
+    return "Review updated. Scores will refresh in a few seconds.";
+  });
+}
+
+export async function withdrawReviewAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = withdrawReviewSchema.parse(raw);
+    await withdrawReview(db(), actor, input);
+    return "Review withdrawn. You cannot post another review on that release.";
   });
 }
 

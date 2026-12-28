@@ -342,8 +342,9 @@ export const FAQ = [
     question: "Can I edit my review or post another one?",
     answer: (
       <p>
-        You get one review per release, and reviews can&apos;t be edited yet. When a new version comes out, you can
-        review that version too. Your older review keeps counting, at a reduced weight.
+        You get one review per release. You can edit that review, or withdraw it. A withdrawn review cannot be
+        replaced on that release. When a new version comes out, you can review that version too. Your older review
+        keeps counting, at a reduced weight.
       </p>
     ),
   },

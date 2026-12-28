@@ -180,6 +180,9 @@ export const claimProjectSchema = z.strictObject({ projectId: z.uuid() });
 
 export const voteReviewSchema = z.strictObject({ reviewId: z.uuid(), helpful: z.boolean() });
 
+export const updateReviewSchema = createReviewSchema.omit({ releaseId: true }).extend({ reviewId: z.uuid() });
+export const withdrawReviewSchema = z.strictObject({ reviewId: z.uuid() });
+
 const csvEnum = <T extends readonly [string, ...string[]]>(values: T) =>
   z
     .string()
@@ -419,6 +422,8 @@ export type GameChoice = z.infer<typeof gameChoiceSchema>;
 export type SubmitProjectInput = z.output<typeof submitProjectSchema>;
 export type CreateReleaseInput = z.infer<typeof createReleaseSchema>;
 export type CreateReviewInput = z.infer<typeof createReviewSchema>;
+export type UpdateReviewInput = z.infer<typeof updateReviewSchema>;
+export type WithdrawReviewInput = z.infer<typeof withdrawReviewSchema>;
 export type CreateSecurityReportInput = z.infer<typeof createSecurityReportSchema>;
 export type VoteReviewInput = z.infer<typeof voteReviewSchema>;
 export type ModerateSecurityReportInput = z.infer<typeof moderateSecurityReportSchema>;

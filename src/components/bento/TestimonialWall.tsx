@@ -2,8 +2,9 @@
 
 import { useMemo, useState, useTransition } from "react";
 import type { TargetOs } from "@db/schema";
-import { setReviewHelpfulAction } from "@/app/actions";
+import { setReviewHelpfulAction, withdrawReviewAction } from "@/app/actions";
 import type { ReleaseInfo, ReviewInfo } from "@/lib/queries";
+import { ReviewForm } from "@/components/project/ReviewForms";
 import { OS_LABELS } from "@/lib/constants";
 import { osShort, relativeTime, tagLabel, TIER_LABEL } from "@/lib/format";
 import { useUserContext } from "@/components/providers/UserContextProvider";
@@ -116,14 +117,83 @@ function HelpfulControl({
   );
 }
 
+function AuthorControls({
+  review,
+  slug,
+  dark = false,
+  onEdit,
+}: {
+  review: ReviewInfo;
+  slug: string;
+  dark?: boolean;
+  onEdit: () => void;
+}) {
+  const [pending, startTransition] = useTransition();
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const muted = dark ? "text-card/50" : "text-ink/50";
+  const btn = dark
+    ? "pill cursor-pointer border border-card/20 bg-card/10 text-card hover:border-cta"
+    : "pill cursor-pointer border border-ink/10 bg-card text-ink/70 hover:border-cta";
+
+  if (!review.isOwn) return null;
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <button type="button" className={btn} onClick={onEdit}>
+          Edit
+        </button>
+        {confirming ? (
+          <>
+            <button
+              type="button"
+              disabled={pending}
+              className={btn}
+              onClick={() => {
+                startTransition(async () => {
+                  const res = await withdrawReviewAction(slug, { reviewId: review.id });
+                  setError(res.ok ? null : res.error);
+                  if (res.ok) setConfirming(false);
+                });
+              }}
+            >
+              {pending ? "Withdrawing…" : "Confirm withdraw"}
+            </button>
+            <button type="button" className={btn} onClick={() => setConfirming(false)}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button type="button" className={btn} onClick={() => setConfirming(true)}>
+            Withdraw
+          </button>
+        )}
+      </span>
+      {confirming && (
+        <span className={`text-[11px] ${muted}`}>
+          A withdrawn review cannot be replaced on that release.
+        </span>
+      )}
+      {error && (
+        <span className={`text-[11px] ${muted}`} role="status">
+          {error}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function MaintainerTile({
   review,
   latest,
   slug,
+  onEdit,
 }: {
   review: ReviewInfo;
   latest: ReleaseInfo | undefined;
   slug: string;
+  onEdit: () => void;
 }) {
   return (
     <article className="tile-dark flex flex-col gap-3 p-5 sm:col-span-2">
@@ -146,12 +216,23 @@ function MaintainerTile({
         </div>
       )}
       <p className="text-[11px] text-card/50">Maintainer ratings are shown but carry zero weight in scores.</p>
-      <HelpfulControl review={review} slug={slug} dark />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <HelpfulControl review={review} slug={slug} dark />
+        <AuthorControls review={review} slug={slug} dark onEdit={onEdit} />
+      </div>
     </article>
   );
 }
 
-function DeveloperTile({ review, slug }: { review: ReviewInfo; slug: string }) {
+function DeveloperTile({
+  review,
+  slug,
+  onEdit,
+}: {
+  review: ReviewInfo;
+  slug: string;
+  onEdit: () => void;
+}) {
   return (
     <article className="tile flex flex-col gap-3 border-l-4 border-l-cta p-5 sm:col-span-2">
       <header className="flex items-center justify-between gap-2">
@@ -181,15 +262,26 @@ function DeveloperTile({ review, slug }: { review: ReviewInfo; slug: string }) {
           </div>
         ))}
       </dl>
-      <footer className="flex items-center justify-between gap-2 text-[11px] text-ink/50">
-        <HelpfulControl review={review} slug={slug} />
+      <footer className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink/50">
+        <span className="flex flex-wrap items-center gap-2">
+          <HelpfulControl review={review} slug={slug} />
+          <AuthorControls review={review} slug={slug} onEdit={onEdit} />
+        </span>
         <span>{relativeTime(review.createdAt)}</span>
       </footer>
     </article>
   );
 }
 
-function CommunityTile({ review, slug }: { review: ReviewInfo; slug: string }) {
+function CommunityTile({
+  review,
+  slug,
+  onEdit,
+}: {
+  review: ReviewInfo;
+  slug: string;
+  onEdit: () => void;
+}) {
   return (
     <article className="tile flex flex-col gap-2 p-4">
       <header className="flex items-center justify-between gap-2">
@@ -204,8 +296,11 @@ function CommunityTile({ review, slug }: { review: ReviewInfo; slug: string }) {
       )}
       <ContextPills review={review} />
       {review.body && <p className="line-clamp-4 text-sm whitespace-pre-line text-ink/80">{review.body}</p>}
-      <footer className="mt-auto flex items-center justify-between gap-2 text-[11px] text-ink/50">
-        <HelpfulControl review={review} slug={slug} />
+      <footer className="mt-auto flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink/50">
+        <span className="flex flex-wrap items-center gap-2">
+          <HelpfulControl review={review} slug={slug} />
+          <AuthorControls review={review} slug={slug} onEdit={onEdit} />
+        </span>
         <span>{relativeTime(review.createdAt)}</span>
       </footer>
     </article>
@@ -247,6 +342,8 @@ export function TestimonialWall({
   const { os: viewerOs } = useUserContext();
   const [os, setOs] = useState<TargetOs | "all">("all");
   const [version, setVersion] = useState<string | "all">("all");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editing = reviews.find((r) => r.id === editingId && r.isOwn);
 
   const osOptions = useMemo(() => {
     const present = [...new Set(reviews.map((r) => r.os))];
@@ -293,15 +390,25 @@ export function TestimonialWall({
         </div>
       </div>
 
+      {editing && (
+        <ReviewForm
+          key={editing.id}
+          slug={slug}
+          releases={releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }))}
+          editing={editing}
+          onCancelEdit={() => setEditingId(null)}
+        />
+      )}
+
       <div className="grid grid-flow-row-dense grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {maintainerNotes.map((r) => (
-          <MaintainerTile key={r.id} review={r} latest={latest} slug={slug} />
+          <MaintainerTile key={r.id} review={r} latest={latest} slug={slug} onEdit={() => setEditingId(r.id)} />
         ))}
         {developers.map((r) => (
-          <DeveloperTile key={r.id} review={r} slug={slug} />
+          <DeveloperTile key={r.id} review={r} slug={slug} onEdit={() => setEditingId(r.id)} />
         ))}
         {community.map((r) => (
-          <CommunityTile key={r.id} review={r} slug={slug} />
+          <CommunityTile key={r.id} review={r} slug={slug} onEdit={() => setEditingId(r.id)} />
         ))}
       </div>
       {visible.length === 0 && (
