@@ -401,11 +401,12 @@ export async function updateReview(
       tags: input.tags,
       body: input.body || null,
     })
-    .where(eq(reviews.id, review.id))
+    .where(and(eq(reviews.id, review.id), isNull(reviews.withdrawnAt), isNull(reviews.removedAt)))
     .returning();
+  if (!row) throw new MutationError(409, "This review can no longer be changed.");
 
   await changed(hooks, review.projectId);
-  return row!;
+  return row;
 }
 
 export async function withdrawReview(

@@ -112,7 +112,9 @@ export function ReviewForm({
             ? await updateReviewAction(slug, { reviewId: editing.id, ...payload })
             : await submitReviewAction(slug, { releaseId, ...payload });
           setResult(res);
-          if (res.ok && !editing) {
+          if (res.ok && editing) {
+            onCancelEdit?.();
+          } else if (res.ok) {
             setBody("");
             setTags([]);
           }

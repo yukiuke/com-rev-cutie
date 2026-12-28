@@ -392,6 +392,7 @@ export function TestimonialWall({
 
       {editing && (
         <ReviewForm
+          key={editing.id}
           slug={slug}
           releases={releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }))}
           editing={editing}
