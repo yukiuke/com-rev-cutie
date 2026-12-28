@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import {
   games,
   projectReleases,
@@ -112,7 +112,12 @@ export async function searchProjects(input: ProjectSearchInput): Promise<Project
     filters.push(sql`${projectScoreSummaries.osBreakdown} ?| ARRAY[${osList}]::text[]`);
   }
   if (input.hideLowOriginality) {
-    filters.push(gte(projectScoreSummaries.weightedOriginality, LOW_ORIGINALITY_THRESHOLD));
+    filters.push(
+      or(
+        isNull(projects.parentProjectId),
+        gte(sql`COALESCE(${projectScoreSummaries.weightedOriginality}, 3.2)`, LOW_ORIGINALITY_THRESHOLD),
+      )!,
+    );
   }
 
   const order = q

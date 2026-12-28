@@ -197,9 +197,8 @@ export const FAQ = [
     question: "What does \u201cHide Low-Originality Forks\u201d do?",
     answer: (
       <p>
-        It removes every project whose weighted originality is below 2.5, which usually means a reupload or wrapper
-        that adds little to the project it copied. Despite the name, it applies to any project with low originality,
-        not only ones marked as forks.
+        It hides forks whose weighted originality is below 2.5. Projects that are not forks stay visible, even when
+        their originality is low.
       </p>
     ),
   },

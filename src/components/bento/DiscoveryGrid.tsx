@@ -17,13 +17,31 @@ function toParams(s: SearchState): string {
   return p.toString();
 }
 
-export function useProjectSearch(initial: ProjectCard[]) {
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+function sameSearch(a: SearchState, b: SearchState): boolean {
+  return (
+    a.q === b.q &&
+    a.hideLowOriginality === b.hideLowOriginality &&
+    a.types.join(",") === b.types.join(",") &&
+    a.os.join(",") === b.os.join(",")
+  );
+}
+
+function syncSearchUrl(search: SearchState) {
+  const qs = toParams(search);
+  window.history.replaceState(null, "", qs ? `/?${qs}` : "/");
+}
+
+export function useProjectSearch(initial: ProjectCard[], initialSearch: SearchState) {
+  const [search, setSearch] = useState<SearchState>(initialSearch);
   const [results, setResults] = useState<ProjectCard[]>(initial);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
 
   useEffect(() => {
-    if (isEmptySearch(search)) {
+    syncSearchUrl(search);
+  }, [search]);
+
+  useEffect(() => {
+    if (sameSearch(search, initialSearch)) {
       setResults(initial);
       setStatus("idle");
       return;
@@ -45,22 +63,24 @@ export function useProjectSearch(initial: ProjectCard[]) {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [search, initial]);
+  }, [search, initial, initialSearch]);
 
   return { search, setSearch, results, status };
 }
 
 export function DiscoveryGrid({
   initial,
+  initialSearch = EMPTY_SEARCH,
   header,
   pulse,
 }: {
   initial: ProjectCard[];
+  initialSearch?: SearchState;
   header: React.ReactNode;
   pulse: Pulse;
 }) {
   const resultsId = useId();
-  const { search, setSearch, results, status } = useProjectSearch(initial);
+  const { search, setSearch, results, status } = useProjectSearch(initial, initialSearch);
   const filtering = !isEmptySearch(search);
 
   const selectType = (type: ProjectType) => {
@@ -83,7 +103,7 @@ export function DiscoveryGrid({
       <section id={resultsId} aria-live="polite" aria-busy={status === "loading"} className="lg:col-span-6">
         <div className="mb-3 flex items-baseline justify-between px-1">
           <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">
-            {filtering ? `${results.length} matching projects` : "Top signal this week"}
+            {filtering ? `${results.length} matching projects` : "Top signal"}
           </h2>
           {status === "loading" && <span className="text-xs text-ink/50">Searching…</span>}
           {status === "error" && <span className="text-xs text-ink">Search failed. Try again.</span>}

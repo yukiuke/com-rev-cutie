@@ -1,10 +1,31 @@
 import Link from "next/link";
+import type { SearchState } from "@/components/bento/CommandSearchBar";
 import { DiscoveryGrid } from "@/components/bento/DiscoveryGrid";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
 import { CurvePlot } from "@/components/charts/CurvePlot";
 import { getEcosystemPulse, getFeaturedLineage, searchProjects } from "@/lib/queries";
 import { securityGate } from "@/lib/scoring/bayesian";
 import { ACCOUNT_AGE_RAMP_DAYS, accountAgeFactor, versionDecay } from "@/lib/scoring/weights";
+import { projectSearchSchema } from "@/lib/validation/schemas";
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+async function parseHubSearch(sp: SearchParams) {
+  const raw = await sp;
+  const flat = Object.fromEntries(
+    Object.entries(raw).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? (v[0] ?? "") : v]])),
+  );
+  return projectSearchSchema.parse(flat);
+}
+
+function toSearchState(input: ReturnType<typeof projectSearchSchema.parse>): SearchState {
+  return {
+    q: input.q,
+    types: input.type,
+    os: input.os,
+    hideLowOriginality: input.hideLowOriginality,
+  };
+}
 
 export const dynamic = "force-dynamic";
 
@@ -111,16 +132,18 @@ function ScoringExplainer() {
   );
 }
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: SearchParams }) {
+  const input = await parseHubSearch(searchParams);
+  const initialSearch = toSearchState(input);
   const [initial, pulse, lineage] = await Promise.all([
-    searchProjects({ q: "", type: [], os: [], hideLowOriginality: false, limit: 24 }),
+    searchProjects({ ...input, limit: 24 }),
     getEcosystemPulse(),
     getFeaturedLineage(),
   ]);
 
   return (
     <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 py-6 sm:px-6 lg:grid-cols-6">
-      <DiscoveryGrid initial={initial} header={<Hero />} pulse={pulse} />
+      <DiscoveryGrid initial={initial} initialSearch={initialSearch} header={<Hero />} pulse={pulse} />
       {lineage.length > 0 && (
         <div className="tile p-6 lg:col-span-4">
           <ForkLineageTree nodes={lineage} title="Featured fork lineage" />
