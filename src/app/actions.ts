@@ -12,6 +12,7 @@ import { fetchRepoPreview, type RepoReleaseAsset } from "@/lib/forge";
 import { rateLimit } from "@/lib/rateLimit";
 import { parseRepoUrl } from "@/lib/repoUrl";
 import {
+  claimProject,
   linkForkParent,
   MutationError,
   publishProjectRelease,
@@ -20,6 +21,7 @@ import {
   type Actor,
 } from "@/lib/services/mutations";
 import {
+  claimProjectSchema,
   createReleaseSchema,
   createReviewSchema,
   createSecurityReportSchema,
@@ -71,6 +73,14 @@ export async function linkForkParentAction(slug: string, raw: unknown): Promise<
     const input = linkForkParentSchema.parse(raw);
     await linkForkParent(db(), actor, input);
     return "Fork parent linked.";
+  });
+}
+
+export async function claimProjectAction(slug: string, projectId: string): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = claimProjectSchema.parse({ projectId });
+    await claimProject(db(), actor, input.projectId);
+    return "You're now the verified maintainer of this project.";
   });
 }
 
