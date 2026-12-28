@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
 import type { ProjectType } from "@db/schema";
 import type { EcosystemPulse as Pulse, ProjectCard } from "@/lib/queries";
@@ -31,14 +31,50 @@ function syncSearchUrl(search: SearchState) {
   window.history.replaceState(null, "", qs ? `/?${qs}` : "/");
 }
 
+function normalizeQuery(qs: string): string {
+  return new URLSearchParams(qs.startsWith("?") ? qs.slice(1) : qs).toString();
+}
+
+function hubSearchKey(s: SearchState): string {
+  return `${s.q}\0${s.types.join(",")}\0${s.os.join(",")}\0${s.hideLowOriginality ? "1" : "0"}`;
+}
+
 export function useProjectSearch(initial: ProjectCard[], initialSearch: SearchState) {
   const [search, setSearch] = useState<SearchState>(initialSearch);
   const [results, setResults] = useState<ProjectCard[]>(initial);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const serverSearchKey = hubSearchKey(initialSearch);
+  const lastServerSearchKey = useRef(serverSearchKey);
+  const searchRef = useRef(search);
+  searchRef.current = search;
 
   useEffect(() => {
     syncSearchUrl(search);
   }, [search]);
+
+  // Next.js client navigations (logo Link to /) reuse this hook, so useState
+  // would otherwise keep the previous filters. replaceState does not change
+  // the server-parsed initialSearch, so in-progress typing is left alone.
+  useEffect(() => {
+    const applyServerSearch = () => {
+      setSearch(initialSearch);
+      setResults(initial);
+      setStatus("idle");
+    };
+
+    if (lastServerSearchKey.current !== serverSearchKey) {
+      lastServerSearchKey.current = serverSearchKey;
+      applyServerSearch();
+      return;
+    }
+
+    const urlKey = normalizeQuery(window.location.search);
+    const clientKey = normalizeQuery(toParams(searchRef.current));
+    if (urlKey === clientKey) return;
+    // Same server snapshot as first paint, but a later navigation changed the
+    // address bar (for example / → typed filters → logo back to /).
+    if (urlKey === normalizeQuery(toParams(initialSearch))) applyServerSearch();
+  }, [initial, initialSearch, serverSearchKey]);
 
   useEffect(() => {
     if (sameSearch(search, initialSearch)) {

@@ -6,19 +6,22 @@ import { CurvePlot } from "@/components/charts/CurvePlot";
 import { getEcosystemPulse, getFeaturedLineage, searchProjects } from "@/lib/queries";
 import { securityGate } from "@/lib/scoring/bayesian";
 import { ACCOUNT_AGE_RAMP_DAYS, accountAgeFactor, versionDecay } from "@/lib/scoring/weights";
-import { projectSearchSchema } from "@/lib/validation/schemas";
+import { projectSearchSchema, type ProjectSearchInput } from "@/lib/validation/schemas";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+const EMPTY_HUB_SEARCH: ProjectSearchInput = projectSearchSchema.parse({});
 
 async function parseHubSearch(sp: SearchParams) {
   const raw = await sp;
   const flat = Object.fromEntries(
     Object.entries(raw).flatMap(([k, v]) => (v === undefined ? [] : [[k, Array.isArray(v) ? (v[0] ?? "") : v]])),
   );
-  return projectSearchSchema.parse(flat);
+  const parsed = projectSearchSchema.safeParse(flat);
+  return parsed.success ? parsed.data : EMPTY_HUB_SEARCH;
 }
 
-function toSearchState(input: ReturnType<typeof projectSearchSchema.parse>): SearchState {
+function toSearchState(input: ProjectSearchInput): SearchState {
   return {
     q: input.q,
     types: input.type,
