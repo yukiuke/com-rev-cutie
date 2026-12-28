@@ -242,7 +242,7 @@ async function main() {
 
   console.log("Resetting tables...");
   await database.execute(
-    dsql`TRUNCATE moderation_actions, moderation_flags, user_bans, ip_bans, user_ip_events, site_settings, security_reports, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
+    dsql`TRUNCATE moderation_actions, moderation_flags, user_bans, ip_bans, user_ip_events, site_settings, security_reports, review_helpful_votes, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
   );
 
   const gameRows = await database.insert(games).values(GAMES).returning();
@@ -330,7 +330,6 @@ async function main() {
       const jitter = () => (rand() - 0.5) * 1.6;
       const isMaintainer = u.username === p.maintainer;
       const tags = [...p.tags].sort(() => rand() - 0.5).slice(0, 1 + Math.floor(rand() * 3));
-      const helpful = Math.floor(rand() * 40);
       const ageDays = accountAgeDays(user.oauthAccountCreatedAt ?? user.createdAt);
       return {
         projectId: row!.id,
@@ -350,7 +349,7 @@ async function main() {
         baseWeight: toStoredWeight(
           userTrustWeight({ tier: user.tier, accountAgeDays: ageDays, isProjectMaintainer: isMaintainer }),
         ),
-        helpfulUpvotes: helpful,
+        helpfulUpvotes: 0,
         createdAt: daysAgo(Math.max(0, Math.floor(rand() * 10))),
       };
     });

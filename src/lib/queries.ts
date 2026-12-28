@@ -6,6 +6,7 @@ import {
   projectScoreHistory,
   projectScoreSummaries,
   projectType,
+  reviewHelpfulVotes,
   reviews,
   users,
   verificationTier,
@@ -376,9 +377,11 @@ export interface ReviewInfo {
   username: string;
   tier: VerificationTier;
   isMaintainer: boolean;
+  votedByViewer: boolean;
+  isOwn: boolean;
 }
 
-export async function getProjectDetail(slug: string) {
+export async function getProjectDetail(slug: string, viewerId?: string) {
   const database = db();
   const [project] = await database
     .select({
@@ -426,6 +429,13 @@ export async function getProjectDetail(slug: string) {
         username: users.username,
         tier: users.tier,
         userId: reviews.userId,
+        votedByViewer: viewerId
+          ? sql<boolean>`exists (
+              select 1 from ${reviewHelpfulVotes}
+              where ${reviewHelpfulVotes.reviewId} = ${reviews.id}
+                and ${reviewHelpfulVotes.userId} = ${viewerId}
+            )`.mapWith(Boolean)
+          : sql<boolean>`false`.mapWith(Boolean),
       })
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
@@ -451,6 +461,7 @@ export async function getProjectDetail(slug: string) {
   const reviewList: ReviewInfo[] = reviewRows.map(({ userId, ...r }) => ({
     ...r,
     isMaintainer: userId === project.maintainerUserId,
+    isOwn: !!viewerId && userId === viewerId,
   }));
 
   return { project, releases, reviews: reviewList, lineage, history };

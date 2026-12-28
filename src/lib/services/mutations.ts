@@ -5,6 +5,7 @@ import {
   projectReleases,
   projects,
   projectScoreSummaries,
+  reviewHelpfulVotes,
   reviews,
   securityReports,
   userBans,
@@ -23,6 +24,7 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
+  VoteReviewInput,
 } from "@/lib/validation/schemas";
 import { getSiteSettings } from "@/lib/settings";
 import { recordIpEvent } from "./access";
@@ -361,6 +363,41 @@ export async function submitReview(
   await recordIpEvent(db, actor.id, actor.ip, "review");
   await changed(hooks, target.projectId);
   return row;
+}
+
+export async function setReviewHelpful(
+  db: Database,
+  actor: Actor,
+  input: VoteReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const [review] = await db.select().from(reviews).where(eq(reviews.id, input.reviewId)).limit(1);
+  if (!review || review.removedAt) throw new MutationError(404, "Review not found.");
+  if (review.userId === actor.id) throw new MutationError(403, "You cannot vote on your own review.");
+  await guard(actor, "reviewVote", hooks);
+
+  const helpfulUpvotes = await db.transaction(async (tx) => {
+    if (input.helpful) {
+      await tx
+        .insert(reviewHelpfulVotes)
+        .values({ reviewId: review.id, userId: actor.id })
+        .onConflictDoNothing();
+    } else {
+      await tx
+        .delete(reviewHelpfulVotes)
+        .where(and(eq(reviewHelpfulVotes.reviewId, review.id), eq(reviewHelpfulVotes.userId, actor.id)));
+    }
+    const [counted] = await tx
+      .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
+      .from(reviewHelpfulVotes)
+      .where(eq(reviewHelpfulVotes.reviewId, review.id));
+    const n = counted?.n ?? 0;
+    await tx.update(reviews).set({ helpfulUpvotes: n }).where(eq(reviews.id, review.id));
+    return n;
+  });
+
+  await changed(hooks, review.projectId);
+  return { reviewId: review.id, helpfulUpvotes };
 }
 
 export async function submitSecurityReport(

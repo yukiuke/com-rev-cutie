@@ -24,10 +24,10 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ slug: string }> };
 
-async function load(slugParam: string) {
+async function load(slugParam: string, viewerId?: string) {
   const slug = slugSchema.safeParse(slugParam);
   if (!slug.success) return null;
-  return getProjectDetail(slug.data);
+  return getProjectDetail(slug.data, viewerId);
 }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -45,11 +45,11 @@ function SourceSignal({ on, label }: { on: boolean; label: string }) {
 }
 
 export default async function ProjectPage({ params }: Params) {
-  const detail = await load((await params).slug);
+  const viewer = await getViewer();
+  const detail = await load((await params).slug, viewer?.id);
   if (!detail) notFound();
   const { project, releases, reviews, lineage, history } = detail;
 
-  const viewer = await getViewer();
   const canLinkFork = viewer ? atLeast(viewer.tier, "tier_2_developer") : false;
   const forkOptions = canLinkFork ? await listProjectOptions() : [];
   const releaseOptions = releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }));
@@ -173,7 +173,7 @@ export default async function ProjectPage({ params }: Params) {
       <ScoreHistoryPanel history={history} />
 
       <div className="lg:col-span-6">
-        <TestimonialWall reviews={reviews} releases={releases} />
+        <TestimonialWall reviews={reviews} releases={releases} slug={project.slug} />
       </div>
 
       <div className="flex flex-col gap-4 lg:col-span-6">

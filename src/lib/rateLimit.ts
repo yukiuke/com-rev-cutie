@@ -14,6 +14,7 @@ export const RATE_LIMITS = {
   securityReport: { limit: 5, windowMs: 24 * 3_600_000 },
   linkFork: { limit: 20, windowMs: 3_600_000 },
   claimProject: { limit: 10, windowMs: 3_600_000 },
+  reviewVote: { limit: 60, windowMs: 3_600_000 },
   repoPreview: { limit: 20, windowMs: 600_000 },
   gameSearch: { limit: 60, windowMs: 60_000 },
   steamLogin: { limit: 20, windowMs: 600_000 },
