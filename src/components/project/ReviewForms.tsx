@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState, useTransition } from "react";
 import type { CpuArch, TargetOs } from "@db/schema";
-import { submitReviewAction, submitSecurityReportAction, type ActionResult } from "@/app/actions";
+import { submitReviewAction, submitSecurityReportAction, updateReviewAction, type ActionResult } from "@/app/actions";
+import type { ReviewInfo } from "@/lib/queries";
 import {
   CPU_ARCH,
   OS_LABELS,
@@ -43,27 +44,40 @@ function Status({ result }: { result: ActionResult | null }) {
   );
 }
 
-export function ReviewForm({ slug, releases }: { slug: string; releases: ReleaseOption[] }) {
+export function ReviewForm({
+  slug,
+  releases,
+  editing,
+  onCancelEdit,
+}: {
+  slug: string;
+  releases: ReleaseOption[];
+  editing?: ReviewInfo;
+  onCancelEdit?: () => void;
+}) {
   const { session, os: detectedOs, arch: detectedArch } = useUserContext();
-  const [releaseId, setReleaseId] = useState(releases.find((r) => r.isLatest)?.id ?? releases[0]?.id ?? "");
-  const [os, setOs] = useState<TargetOs>("windows");
-  const [arch, setArch] = useState<CpuArch>("x86_64");
+  const [releaseId, setReleaseId] = useState(
+    editing?.releaseId ?? releases.find((r) => r.isLatest)?.id ?? releases[0]?.id ?? "",
+  );
+  const [os, setOs] = useState<TargetOs>(editing?.os ?? "windows");
+  const [arch, setArch] = useState<CpuArch>((editing?.arch as CpuArch | undefined) ?? "x86_64");
   const [scores, setScores] = useState<Record<DimensionKey, number>>({
-    performanceScore: 4,
-    originalityScore: 4,
-    completenessScore: 4,
-    setupEaseScore: 4,
+    performanceScore: editing?.performanceScore ?? 4,
+    originalityScore: editing?.originalityScore ?? 4,
+    completenessScore: editing?.completenessScore ?? 4,
+    setupEaseScore: editing?.setupEaseScore ?? 4,
   });
-  const [tags, setTags] = useState<string[]>([]);
-  const [hardwareNotes, setHardwareNotes] = useState("");
-  const [body, setBody] = useState("");
+  const [tags, setTags] = useState<string[]>(editing?.tags ?? []);
+  const [hardwareNotes, setHardwareNotes] = useState(editing?.hardwareNotes ?? "");
+  const [body, setBody] = useState(editing?.body ?? "");
   const [result, setResult] = useState<ActionResult | null>(null);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
+    if (editing) return;
     if (detectedOs) setOs(detectedOs);
     if (detectedArch && detectedArch !== "other") setArch(detectedArch);
-  }, [detectedOs, detectedArch]);
+  }, [detectedOs, detectedArch, editing]);
 
   if (!session) {
     return (
@@ -86,17 +100,19 @@ export function ReviewForm({ slug, releases }: { slug: string; releases: Release
       onSubmit={(e) => {
         e.preventDefault();
         startTransition(async () => {
-          const res = await submitReviewAction(slug, {
-            releaseId,
+          const payload = {
             os,
             arch,
             ...scores,
             tags,
             hardwareNotes: hardwareNotes || undefined,
             body: body || undefined,
-          });
+          };
+          const res = editing
+            ? await updateReviewAction(slug, { reviewId: editing.id, ...payload })
+            : await submitReviewAction(slug, { releaseId, ...payload });
           setResult(res);
-          if (res.ok) {
+          if (res.ok && !editing) {
             setBody("");
             setTags([]);
           }
@@ -105,23 +121,35 @@ export function ReviewForm({ slug, releases }: { slug: string; releases: Release
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-1.5 text-sm font-bold tracking-wide text-ink/70 uppercase">
-          Write a review <HelpLink id="write-review" label="How do I write a review?" />
+          {editing ? "Edit your review" : "Write a review"}{" "}
+          <HelpLink id="write-review" label="How do I write a review?" />
         </h2>
         <span className="pill bg-ink text-card">Reviewing as {TIER_LABEL[session.tier]}</span>
       </div>
 
+      <p className="text-xs text-ink/60">
+        A withdrawn review cannot be replaced on that release.
+      </p>
+
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className="flex flex-col gap-1 text-xs font-semibold">
-          Version
-          <select value={releaseId} onChange={(e) => setReleaseId(e.target.value)} className={inputCls}>
-            {releases.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.versionTag}
-                {r.isLatest ? " (latest)" : ""}
-              </option>
-            ))}
-          </select>
-        </label>
+        {editing ? (
+          <p className="flex flex-col gap-1 text-xs font-semibold">
+            Version
+            <span className={`${inputCls} font-mono font-normal`}>{editing.versionTag}</span>
+          </p>
+        ) : (
+          <label className="flex flex-col gap-1 text-xs font-semibold">
+            Version
+            <select value={releaseId} onChange={(e) => setReleaseId(e.target.value)} className={inputCls}>
+              {releases.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.versionTag}
+                  {r.isLatest ? " (latest)" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="flex flex-col gap-1 text-xs font-semibold">
           OS
           <select value={os} onChange={(e) => setOs(e.target.value as TargetOs)} className={inputCls}>
@@ -210,8 +238,17 @@ export function ReviewForm({ slug, releases }: { slug: string; releases: Release
           disabled={pending}
           className="rounded-xl bg-cta px-4 py-2 text-sm font-semibold text-ink disabled:opacity-50"
         >
-          {pending ? "Submitting…" : "Submit review"}
+          {pending ? (editing ? "Saving…" : "Submitting…") : editing ? "Save changes" : "Submit review"}
         </button>
+        {editing && onCancelEdit && (
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="rounded-xl border border-ink/10 bg-card px-4 py-2 text-sm font-semibold text-ink"
+          >
+            Cancel
+          </button>
+        )}
         <Status result={result} />
       </div>
     </form>

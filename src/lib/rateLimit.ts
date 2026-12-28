@@ -11,6 +11,7 @@ export const RATE_LIMITS = {
   createProject: { limit: 5, windowMs: 24 * 3_600_000 },
   publishRelease: { limit: 20, windowMs: 24 * 3_600_000 },
   submitReview: { limit: 10, windowMs: 3_600_000 },
+  withdrawReview: { limit: 10, windowMs: 3_600_000 },
   securityReport: { limit: 5, windowMs: 24 * 3_600_000 },
   linkFork: { limit: 20, windowMs: 3_600_000 },
   claimProject: { limit: 10, windowMs: 3_600_000 },

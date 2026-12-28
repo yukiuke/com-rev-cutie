@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   createReviewSchema,
+  updateReviewSchema,
+  withdrawReviewSchema,
   createSecurityReportSchema,
   evidenceUrlSchema,
   projectSearchSchema,
@@ -88,6 +90,29 @@ describe("review schema", () => {
 
   it("rejects unknown keys such as a client-supplied weight", () => {
     expect(createReviewSchema.safeParse({ ...valid, baseWeight: 9.9 }).success).toBe(false);
+  });
+});
+
+describe("update and withdraw review schemas", () => {
+  const reviewId = "8d3c1b5e-2f4a-4b7c-9d1e-0a2b3c4d5e6f";
+  const editable = {
+    reviewId,
+    os: "linux_steamos",
+    performanceScore: 4.5,
+    originalityScore: 5,
+    completenessScore: 3,
+    setupEaseScore: 2.5,
+    tags: ["60fps"],
+  };
+
+  it("accepts editable fields plus reviewId and rejects releaseId", () => {
+    expect(updateReviewSchema.parse(editable).arch).toBe("x86_64");
+    expect(updateReviewSchema.safeParse({ ...editable, releaseId: reviewId }).success).toBe(false);
+  });
+
+  it("accepts only reviewId on withdraw", () => {
+    expect(withdrawReviewSchema.parse({ reviewId }).reviewId).toBe(reviewId);
+    expect(withdrawReviewSchema.safeParse({ reviewId, helpful: true }).success).toBe(false);
   });
 });
 

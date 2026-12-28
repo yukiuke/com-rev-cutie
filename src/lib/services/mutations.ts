@@ -24,7 +24,9 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
+  UpdateReviewInput,
   VoteReviewInput,
+  WithdrawReviewInput,
 } from "@/lib/validation/schemas";
 import { getSiteSettings } from "@/lib/settings";
 import { recordIpEvent } from "./access";
@@ -365,6 +367,67 @@ export async function submitReview(
   return row;
 }
 
+async function loadOwnReview(db: Database, actor: Actor, reviewId: string) {
+  const [review] = await db.select().from(reviews).where(eq(reviews.id, reviewId)).limit(1);
+  if (!review) throw new MutationError(404, "Review not found.");
+  if (review.userId !== actor.id) throw new MutationError(403, "You can only change your own review.");
+  if (review.removedAt || review.withdrawnAt) {
+    throw new MutationError(409, "This review can no longer be changed.");
+  }
+  return review;
+}
+
+export async function updateReview(
+  db: Database,
+  actor: Actor,
+  input: UpdateReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const { minReviewTier } = await getSiteSettings(db);
+  requireTier(actor, minReviewTier, "Reviewing");
+  const review = await loadOwnReview(db, actor, input.reviewId);
+  await guard(actor, "submitReview", hooks);
+
+  const [row] = await db
+    .update(reviews)
+    .set({
+      os: input.os,
+      arch: input.arch,
+      hardwareNotes: input.hardwareNotes || null,
+      performanceScore: input.performanceScore,
+      originalityScore: input.originalityScore,
+      completenessScore: input.completenessScore,
+      setupEaseScore: input.setupEaseScore,
+      tags: input.tags,
+      body: input.body || null,
+    })
+    .where(eq(reviews.id, review.id))
+    .returning();
+
+  await changed(hooks, review.projectId);
+  return row!;
+}
+
+export async function withdrawReview(
+  db: Database,
+  actor: Actor,
+  input: WithdrawReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const review = await loadOwnReview(db, actor, input.reviewId);
+  await guard(actor, "withdrawReview", hooks);
+
+  const [row] = await db
+    .update(reviews)
+    .set({ withdrawnAt: new Date() })
+    .where(and(eq(reviews.id, review.id), isNull(reviews.withdrawnAt), isNull(reviews.removedAt)))
+    .returning();
+  if (!row) throw new MutationError(409, "This review can no longer be changed.");
+
+  await changed(hooks, review.projectId);
+  return row;
+}
+
 export async function setReviewHelpful(
   db: Database,
   actor: Actor,
@@ -372,7 +435,7 @@ export async function setReviewHelpful(
   hooks: MutationHooks = {},
 ) {
   const [review] = await db.select().from(reviews).where(eq(reviews.id, input.reviewId)).limit(1);
-  if (!review || review.removedAt) throw new MutationError(404, "Review not found.");
+  if (!review || review.removedAt || review.withdrawnAt) throw new MutationError(404, "Review not found.");
   if (review.userId === actor.id) throw new MutationError(403, "You cannot vote on your own review.");
   await guard(actor, "reviewVote", hooks);
 

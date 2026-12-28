@@ -51,7 +51,7 @@ export async function recalculateProject(
       })
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
-      .where(and(eq(reviews.projectId, projectId), isNull(reviews.removedAt))),
+      .where(and(eq(reviews.projectId, projectId), isNull(reviews.removedAt), isNull(reviews.withdrawnAt))),
     db
       .select({
         releaseId: securityReports.releaseId,

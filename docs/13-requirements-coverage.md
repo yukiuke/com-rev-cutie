@@ -50,7 +50,6 @@ Behavior that is missing, inconsistent with what the UI says, or only half wired
 
 | Gap | Effect | Where |
 | --- | --- | --- |
-| Reviews can't be edited or withdrawn | Authors are stuck with a review until a newer release exists | `submitReview` |
 | Hub heading says "Top signal this week" | The default grid is all-time top Signal, not weekly | `DiscoveryGrid` |
 | "Hide Low-Originality Forks" hides non-forks too | Filters on Originality < 2.5 for every project, fork or not | `searchProjects` |
 | Search state isn't in the URL | Filtered results can't be bookmarked or shared, unlike admin lists | `DiscoveryGrid` |

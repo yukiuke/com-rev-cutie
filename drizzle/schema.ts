@@ -230,6 +230,8 @@ export const reviews = pgTable(
     removedAt: timestamp("removed_at", { withTimezone: true }),
     removedBy: uuid("removed_by").references((): AnyPgColumn => users.id, { onDelete: "set null" }),
     removalReason: varchar("removal_reason", { length: 500 }),
+    // Author withdrawal: hidden from the site and scoring; the unique (release, user) slot stays occupied.
+    withdrawnAt: timestamp("withdrawn_at", { withTimezone: true }),
   },
   (t) => [
     unique("reviews_release_user_unique").on(t.releaseId, t.userId),
