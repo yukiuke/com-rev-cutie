@@ -4,6 +4,8 @@ import {
   updateReviewSchema,
   withdrawReviewSchema,
   createSecurityReportSchema,
+  submitAiReportSchema,
+  moderateAiReportSchema,
   evidenceUrlSchema,
   projectSearchSchema,
   repoUrlSchema,
@@ -113,6 +115,25 @@ describe("update and withdraw review schemas", () => {
   it("accepts only reviewId on withdraw", () => {
     expect(withdrawReviewSchema.parse({ reviewId }).reviewId).toBe(reviewId);
     expect(withdrawReviewSchema.safeParse({ reviewId, helpful: true }).success).toBe(false);
+  });
+});
+
+describe("AI report schemas", () => {
+  const projectId = "8d3c1b5e-2f4a-4b7c-9d1e-0a2b3c4d5e6f";
+  const reportId = "4b0a1b52-7a3e-4f0e-9c2a-6f3d2a1b0c9d";
+
+  it("requires a 20–500 character note", () => {
+    expect(submitAiReportSchema.safeParse({ projectId, note: "too short" }).success).toBe(false);
+    expect(
+      submitAiReportSchema.parse({ projectId, note: "The README and commit history show generated code throughout." })
+        .note.length,
+    ).toBeGreaterThanOrEqual(20);
+    expect(submitAiReportSchema.safeParse({ projectId, note: "x".repeat(501) }).success).toBe(false);
+  });
+
+  it("accepts confirm or reject and an optional note", () => {
+    expect(moderateAiReportSchema.parse({ reportId, status: "confirmed" }).status).toBe("confirmed");
+    expect(moderateAiReportSchema.safeParse({ reportId, status: "pending" }).success).toBe(false);
   });
 });
 

@@ -50,7 +50,7 @@ Behavior that is missing, inconsistent with what the UI says, or only half wired
 
 | Gap | Effect | Where |
 | --- | --- | --- |
-| AI-Assisted is self-declared only | The tooltip mentions "community-verified" but no verification exists | `AiTag` |
+| AI-Assisted is self-declared only | Closed: submitter Yes still tags immediately; Community users can file a pending report; staff confirm or reject | `AiTag`, `ai_reports` |
 | Fork parent on unclaimed projects can't be corrected in the UI | Only a maintainer can change an existing parent | `linkForkParent` |
 | `users.reputation_score` is unused | Column exists from the original plan; nothing reads or writes it | `drizzle/schema.ts` |
 | `reviews.base_weight` is stored but not used | Worker recomputes weights live; the stored value can mislead anyone reading the table | `submitReview`, `aggregate.ts` |

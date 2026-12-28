@@ -156,8 +156,8 @@ export const FAQ = [
     answer: (
       <p>
         <strong>Fork</strong> means the project is derived from another project indexed here. The project page shows
-        the full family tree. <strong>AI-Assisted</strong> means the project discloses, or the community has
-        confirmed, that AI tools did a significant part of the work. Neither is a penalty on its own.
+        the full family tree. AI-Assisted means the submitter disclosed that AI tools did a significant part of the
+        work, or staff confirmed a community report. A disclosed tag stays. Neither is a penalty on its own.
       </p>
     ),
   },
@@ -239,7 +239,7 @@ export const FAQ = [
             <strong>Unverified</strong> (email only): write reviews, weighted 0.4x.
           </li>
           <li>
-            <strong>Community</strong>: reviews weighted 1.0x. Can also file security reports.
+            <strong>Community</strong>: reviews weighted 1.0x. Can also file security reports and AI-assisted reports.
           </li>
           <li>
             <strong>Developer</strong>: reviews weighted 1.6x, and 2.0x for originality and security. Can also link
@@ -460,8 +460,8 @@ export const FAQ = [
           <li>You already reviewed that release.</li>
           <li>The evidence link isn&apos;t from VirusTotal, Hybrid Analysis, or Any.Run.</li>
           <li>
-            You hit a rate limit: 10 reviews per hour, 20 fork links per hour, or 5 security reports per day. The
-            message says when you can try again.
+            You hit a rate limit: 10 reviews per hour, 20 fork links per hour, 5 security reports per day, or 5
+            AI-assisted reports per day. The message says when you can try again.
           </li>
         </ul>
       </>

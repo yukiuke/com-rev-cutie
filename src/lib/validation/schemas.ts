@@ -161,6 +161,11 @@ export const createSecurityReportSchema = z.strictObject({
   description: z.string().trim().min(20).max(4000),
 });
 
+export const submitAiReportSchema = z.strictObject({
+  projectId: z.uuid(),
+  note: z.string().trim().min(20).max(500),
+});
+
 export const MODERATION_OUTCOMES = ["verified_threat", "false_positive", "resolved_in_newer_release"] as const;
 /** Moderation outcomes plus `pending_verification`, which reopens a report (admins only). */
 export const REPORT_TRANSITIONS = [...MODERATION_OUTCOMES, "pending_verification"] as const;
@@ -168,6 +173,12 @@ export const REPORT_TRANSITIONS = [...MODERATION_OUTCOMES, "pending_verification
 export const moderateSecurityReportSchema = z.strictObject({
   reportId: z.uuid(),
   status: z.enum(REPORT_TRANSITIONS),
+  note: z.string().trim().max(500).optional(),
+});
+
+export const moderateAiReportSchema = z.strictObject({
+  reportId: z.uuid(),
+  status: z.enum(["confirmed", "rejected"]),
   note: z.string().trim().max(500).optional(),
 });
 
@@ -363,6 +374,11 @@ export const adminReportsQuerySchema = z.object({
     .catch("open"),
   page,
 });
+export const adminAiReportsQuerySchema = z.object({
+  q: search,
+  status: z.enum(["pending", "confirmed", "rejected", "all"]).catch("pending"),
+  page,
+});
 export const adminFlagsQuerySchema = z.object({
   status: z.enum(["open", "resolved", "dismissed", "all"]).catch("open"),
   type: z.enum([...FLAG_TARGET_TYPES, "all"]).catch("all"),
@@ -425,8 +441,10 @@ export type CreateReviewInput = z.infer<typeof createReviewSchema>;
 export type UpdateReviewInput = z.infer<typeof updateReviewSchema>;
 export type WithdrawReviewInput = z.infer<typeof withdrawReviewSchema>;
 export type CreateSecurityReportInput = z.infer<typeof createSecurityReportSchema>;
+export type SubmitAiReportInput = z.infer<typeof submitAiReportSchema>;
 export type VoteReviewInput = z.infer<typeof voteReviewSchema>;
 export type ModerateSecurityReportInput = z.infer<typeof moderateSecurityReportSchema>;
+export type ModerateAiReportInput = z.infer<typeof moderateAiReportSchema>;
 export type ProjectSearchInput = z.infer<typeof projectSearchSchema>;
 export type RemoveReviewInput = z.infer<typeof removeReviewSchema>;
 export type FlagInput = z.infer<typeof flagSchema>;

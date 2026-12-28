@@ -112,7 +112,7 @@ Resting layer, always visible:
 | Name, game, version, platform | Game version only when the project targets a specific revision or region |
 | Sentiment pill | "Overwhelmingly Positive" through "Overwhelmingly Negative", or "Unrated" |
 | Fork pill | The project has a fork parent |
-| AI-Assisted pill | The submitter disclosed meaningful AI generation |
+| AI-Assisted pill | The submitter disclosed meaningful AI assistance, or staff confirmed a community report. Hover for which. |
 | Your-OS pill, e.g. `WIN 4.3` | Average rating from reviewers on the visitor's detected OS, only if any exist |
 | "N weighted reviews" and the big number | Count of reviews that carry weight, and the Signal (0–100) |
 

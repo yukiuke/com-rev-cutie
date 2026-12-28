@@ -242,7 +242,7 @@ async function main() {
 
   console.log("Resetting tables...");
   await database.execute(
-    dsql`TRUNCATE moderation_actions, moderation_flags, user_bans, ip_bans, user_ip_events, site_settings, security_reports, review_helpful_votes, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
+    dsql`TRUNCATE moderation_actions, moderation_flags, user_bans, ip_bans, user_ip_events, site_settings, ai_reports, security_reports, review_helpful_votes, reviews, project_score_history, project_score_summaries, project_releases, projects, games, sessions, accounts, verification_tokens, users RESTART IDENTITY CASCADE`,
   );
 
   const gameRows = await database.insert(games).values(GAMES).returning();
@@ -296,6 +296,7 @@ async function main() {
         hasCiBuilds: p.hasCiBuilds,
         isAssetFree: p.isAssetFree,
         aiAssistedTag: p.aiAssistedTag,
+        aiAssistedSource: p.aiAssistedTag ? "disclosed" : null,
         lastCommitAt: daysAgo(p.lastCommitDays),
         createdAt: daysAgo(p.releases[0]!.days + 10),
       })

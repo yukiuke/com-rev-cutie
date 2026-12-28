@@ -7,7 +7,7 @@ The product doc's "slop" question is "is this a needless duplicate of something 
 - **Fork lineage**: each project can point at one parent (`parent_project_id`). The site draws the full family tree, upstream originals on top.
 - **Anti-slop dampener**: a project whose weighted Originality is below 2.5 loses 35% of its Signal, so a low-value clone sorts below the work it copied.
 - **Hide Low-Originality Forks** filter on the hub, which removes those projects from results entirely.
-- **AI-Assisted tag**, a disclosure the submitter must answer, shown on cards, the project hero and lineage rows.
+- **AI-Assisted tag**, shown on cards, the project hero and lineage rows when the submitter disclosed meaningful AI assistance, or when staff confirmed a community report.
 
 Originality ratings from Developer and Maintainer-tier reviewers count 2.0× instead of 1.6×, because they're best placed to judge whether code is new work.
 
@@ -70,7 +70,7 @@ flowchart TD
 
 - Mauve connectors (`lineage` color) draw parent-to-child branches, indented per level.
 - The current project's row is dark with a mint score; other rows link to their project pages.
-- Each row shows the type, name, an AI-Assisted spark when disclosed, a **Low orig** pill below 2.5 Originality, and a small Signal bar (hidden in narrow containers via a container query).
+- Each row shows the type, name, an AI-Assisted spark when the tag is on, a **Low orig** pill below 2.5 Originality, and a small Signal bar (hidden in narrow containers via a container query).
 - With no relatives the tile reads "No known upstream or downstream forks."
 - The hub shows the same component as **Featured fork lineage**: the root project with the most direct forks.
 
@@ -101,5 +101,5 @@ Reading the tree (`getLineage`): a recursive query walks up from the project to 
 
 ## Known gaps
 
-- **The AI-Assisted tag is self-declared.** The tooltip says "disclosed or community-verified", but there's no community verification flow yet.
+- **A disclosed AI-Assisted tag stays.** Community reports can add the tag after staff confirmation; they cannot clear a submitter's disclosure.
 - **Any Developer-tier user can set a parent on an unclaimed project**, and only the maintainer can change it afterwards. On projects without a maintainer, a wrong link can only be fixed in the database.
