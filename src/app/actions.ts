@@ -17,6 +17,7 @@ import {
   MutationError,
   publishProjectRelease,
   setReviewHelpful,
+  submitAiReport,
   submitReview,
   submitSecurityReport,
   updateReview,
@@ -29,6 +30,7 @@ import {
   createReviewSchema,
   createSecurityReportSchema,
   linkForkParentSchema,
+  submitAiReportSchema,
   updateReviewSchema,
   voteReviewSchema,
   withdrawReviewSchema,
@@ -87,6 +89,14 @@ export async function submitSecurityReportAction(slug: string, raw: unknown): Pr
     const input = createSecurityReportSchema.parse(raw);
     await submitSecurityReport(db(), actor, input);
     return "Report filed for verification.";
+  });
+}
+
+export async function submitAiReportAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = submitAiReportSchema.parse(raw);
+    await submitAiReport(db(), actor, input);
+    return "Report filed for staff review.";
   });
 }
 

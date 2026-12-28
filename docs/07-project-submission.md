@@ -11,6 +11,7 @@ Rules that keep the index clean:
 - Games come from Wikidata or IGDB, so titles and platforms aren't free text.
 - Open-source status is read from the forge's license data on the server, never from the form.
 - Asset-free and AI-assisted must be answered explicitly; there are no defaults to click past.
+- A Yes on AI-assisted shows the tag immediately with source `disclosed`. If the submitter said No, a Community-tier user who is not the maintainer may file one pending AI report. Staff confirm or reject it.
 - 5 submissions per user per day.
 
 ## User flow

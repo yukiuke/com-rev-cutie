@@ -29,9 +29,14 @@ export function SecurityShield({ sti, size = "sm" }: { sti: number; size?: "sm" 
   );
 }
 
-export function AiTag() {
+const AI_TAG_TITLE = {
+  disclosed: "The submitter disclosed meaningful AI assistance.",
+  staff_confirmed: "Staff confirmed a community report of meaningful AI assistance.",
+} as const;
+
+export function AiTag({ source }: { source: "disclosed" | "staff_confirmed" }) {
   return (
-    <span className="pill bg-lineage text-ink" title="Disclosed or community-verified AI-assisted project">
+    <span className="pill bg-lineage text-ink" title={AI_TAG_TITLE[source]}>
       <SparkIcon size={11} /> AI-Assisted
     </span>
   );

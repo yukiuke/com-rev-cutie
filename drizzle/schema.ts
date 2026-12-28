@@ -133,6 +133,9 @@ export const games = pgTable(
   (t) => [index("idx_games_title_trgm").using("gin", sql`${t.title} gin_trgm_ops`)],
 );
 
+export const aiAssistedSource = pgEnum("ai_assisted_source", ["disclosed", "staff_confirmed"]);
+export type AiAssistedSource = (typeof aiAssistedSource.enumValues)[number];
+
 export const projects = pgTable(
   "projects",
   {
@@ -155,6 +158,7 @@ export const projects = pgTable(
     hasCiBuilds: boolean("has_ci_builds").notNull().default(false),
     isAssetFree: boolean("is_asset_free").notNull().default(true),
     aiAssistedTag: boolean("ai_assisted_tag").notNull().default(false),
+    aiAssistedSource: aiAssistedSource("ai_assisted_source"),
     lastCommitAt: timestamp("last_commit_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -165,6 +169,10 @@ export const projects = pgTable(
     uniqueIndex("uniq_projects_repo_url")
       .on(sql`lower(${t.repoUrl})`)
       .where(sql`${t.repoUrl} IS NOT NULL`),
+    check(
+      "projects_ai_assisted_source_check",
+      sql`(${t.aiAssistedTag} = false AND ${t.aiAssistedSource} IS NULL) OR (${t.aiAssistedTag} = true AND ${t.aiAssistedSource} IS NOT NULL)`,
+    ),
   ],
 );
 
@@ -299,6 +307,36 @@ export const securityReports = pgTable(
   (t) => [
     index("idx_security_reports_release").on(t.releaseId, t.status),
     index("idx_security_reports_status").on(t.status, t.createdAt),
+  ],
+);
+
+// ============================================================================
+// 5b. COMMUNITY AI-ASSISTED REPORTS
+// ============================================================================
+export const aiReportStatus = pgEnum("ai_report_status", ["pending", "confirmed", "rejected"]);
+export type AiReportStatus = (typeof aiReportStatus.enumValues)[number];
+
+export const aiReports = pgTable(
+  "ai_reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    projectId: uuid("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    reporterId: uuid("reporter_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    note: varchar("note", { length: 500 }).notNull(),
+    status: aiReportStatus("status").notNull().default("pending"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedBy: uuid("resolved_by").references(() => users.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    uniqueIndex("uniq_ai_reports_pending_project_reporter")
+      .on(t.projectId, t.reporterId)
+      .where(sql`${t.status} = 'pending'`),
+    index("idx_ai_reports_status").on(t.status, t.createdAt),
   ],
 );
 

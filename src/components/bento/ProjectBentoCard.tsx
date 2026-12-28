@@ -149,7 +149,7 @@ export function ProjectBentoCard({ project }: { project: ProjectCard }) {
             <ForkIcon size={11} /> Fork
           </span>
         )}
-        {project.aiAssisted && <AiTag />}
+        {project.aiAssisted && project.aiAssistedSource && <AiTag source={project.aiAssistedSource} />}
         {mine && (
           <span className="pill bg-cta/30 text-ink" title={`Rating from ${osShort(os!)} reviewers`}>
             {osShort(os!)} {mine.avg.toFixed(1)}

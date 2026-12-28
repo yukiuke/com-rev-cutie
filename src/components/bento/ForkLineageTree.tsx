@@ -30,8 +30,15 @@ function NodeRow({ node, currentId }: { node: LineageNode; currentId?: string })
           {typeLabel(node.type).toUpperCase()}
         </span>
         <span className="truncate text-sm font-semibold">{node.name}</span>
-        {node.aiAssisted && (
-          <span className="pill shrink-0 bg-lineage px-1.5 text-ink" title="AI-assisted">
+        {node.aiAssisted && node.aiAssistedSource && (
+          <span
+            className="pill shrink-0 bg-lineage px-1.5 text-ink"
+            title={
+              node.aiAssistedSource === "staff_confirmed"
+                ? "Staff confirmed a community report of meaningful AI assistance."
+                : "The submitter disclosed meaningful AI assistance."
+            }
+          >
             <SparkIcon size={10} />
           </span>
         )}

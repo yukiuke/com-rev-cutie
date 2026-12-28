@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   accounts,
+  aiReports,
   games,
   projectReleases,
   projects,
@@ -24,6 +25,7 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
+  SubmitAiReportInput,
   UpdateReviewInput,
   VoteReviewInput,
   WithdrawReviewInput,
@@ -248,6 +250,7 @@ export async function createProject(
         repoUrl,
         gameVersion: input.gameVersion || null,
         maintainerUserId: ownsRepo ? actor.id : null,
+        aiAssistedSource: input.aiAssistedTag ? "disclosed" : null,
       })
       .returning()
       .catch((err: unknown) => {
@@ -493,6 +496,42 @@ export async function submitSecurityReport(
 
   await recordIpEvent(db, actor.id, actor.ip, "security_report");
   await changed(hooks, target.projectId);
+  return row!;
+}
+
+export async function submitAiReport(
+  db: Database,
+  actor: Actor,
+  input: SubmitAiReportInput,
+  hooks: MutationHooks = {},
+) {
+  requireTier(actor, "tier_1_community", "Filing an AI-assisted report");
+  const [project] = await db
+    .select({
+      id: projects.id,
+      maintainerUserId: projects.maintainerUserId,
+      aiAssistedTag: projects.aiAssistedTag,
+    })
+    .from(projects)
+    .where(eq(projects.id, input.projectId))
+    .limit(1);
+  if (!project) throw new MutationError(404, "Project not found.");
+  if (project.maintainerUserId === actor.id) {
+    throw new MutationError(403, "Maintainers cannot file AI-assisted reports against their own project.");
+  }
+  if (project.aiAssistedTag) {
+    throw new MutationError(409, "This project already shows the AI-Assisted tag.");
+  }
+  await guard(actor, "aiReport", hooks);
+
+  const [row] = await db
+    .insert(aiReports)
+    .values({ projectId: project.id, reporterId: actor.id, note: input.note })
+    .returning()
+    .catch((err: unknown) => {
+      if (pgCode(err) === "23505") throw new MutationError(409, "You already have a pending AI-assisted report on this project.");
+      throw err;
+    });
   return row!;
 }
 

@@ -12,6 +12,7 @@ import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "@/com
 import { TestimonialWall } from "@/components/bento/TestimonialWall";
 import { HelpLink } from "@/components/HelpLink";
 import { CheckIcon } from "@/components/icons";
+import { AiReportForm } from "@/components/project/AiReportForm";
 import { ClaimProject } from "@/components/project/ClaimProject";
 import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
@@ -66,7 +67,7 @@ export default async function ProjectPage({ params }: Params) {
           <SentimentPill badge={project.sentiment} />
           <SecurityShield sti={project.sti} size="lg" />
           <HelpLink id="security-shield" label="What does the shield number mean?" dark />
-          {project.aiAssisted && <AiTag />}
+          {project.aiAssisted && project.aiAssistedSource && <AiTag source={project.aiAssistedSource} />}
         </div>
         <div>
           <h1 className="text-3xl font-black tracking-tight sm:text-4xl">{project.name}</h1>
@@ -179,6 +180,12 @@ export default async function ProjectPage({ params }: Params) {
       <div className="flex flex-col gap-4 lg:col-span-6">
         <ReviewForm slug={project.slug} releases={releaseOptions} />
         <SecurityReportForm slug={project.slug} releases={releaseOptions} />
+        {viewer &&
+          atLeast(viewer.tier, "tier_1_community") &&
+          !project.aiAssisted &&
+          viewer.id !== project.maintainerUserId && (
+            <AiReportForm slug={project.slug} projectId={project.id} />
+          )}
       </div>
     </main>
   );

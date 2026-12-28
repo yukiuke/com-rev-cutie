@@ -10,6 +10,7 @@ import {
   reviews,
   users,
   verificationTier,
+  type AiAssistedSource,
   type OsBreakdown,
   type ProjectType,
   type TargetOs,
@@ -32,6 +33,7 @@ export interface ProjectCard {
   /** Targeted region / revision, when the project declares one. */
   gameVersion: string | null;
   aiAssisted: boolean;
+  aiAssistedSource: AiAssistedSource | null;
   isFork: boolean;
   totalReviews: number;
   performance: number;
@@ -73,6 +75,7 @@ const cardColumns = {
   gamePlatform: games.originalPlatform,
   gameVersion: projects.gameVersion,
   aiAssisted: projects.aiAssistedTag,
+  aiAssistedSource: projects.aiAssistedSource,
   isFork: sql<boolean>`${projects.parentProjectId} IS NOT NULL`,
   totalReviews: sql<number>`COALESCE(${projectScoreSummaries.totalReviews}, 0)`.mapWith(Number),
   performance: sql<number>`COALESCE(${projectScoreSummaries.weightedPerformance}, 3.2)`.mapWith(Number),
@@ -298,6 +301,7 @@ export interface LineageNode {
   signal: number;
   originality: number;
   aiAssisted: boolean;
+  aiAssistedSource: AiAssistedSource | null;
 }
 
 /** Full lineage tree containing `projectId`: walk to the root, then collect all descendants. */
@@ -311,6 +315,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
     signal: string | null;
     originality: string | null;
     ai_assisted_tag: boolean;
+    ai_assisted_source: AiAssistedSource | null;
   }>(sql`
     WITH RECURSIVE up AS (
       SELECT id, parent_project_id, 0 AS depth FROM projects WHERE id = ${projectId}
@@ -327,7 +332,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
       JOIN down ON c.parent_project_id = down.id
       WHERE down.depth < 32
     )
-    SELECT p.id, p.slug, p.name, p.type, p.parent_project_id, p.ai_assisted_tag,
+    SELECT p.id, p.slug, p.name, p.type, p.parent_project_id, p.ai_assisted_tag, p.ai_assisted_source,
            s.composite_signal_score AS signal, s.weighted_originality AS originality
     FROM down
     JOIN projects p ON p.id = down.id
@@ -343,6 +348,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
     signal: Number(r.signal ?? 0),
     originality: Number(r.originality ?? 3.2),
     aiAssisted: r.ai_assisted_tag,
+    aiAssistedSource: r.ai_assisted_source,
   }));
 }
 
