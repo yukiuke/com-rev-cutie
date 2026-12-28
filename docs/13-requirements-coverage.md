@@ -50,9 +50,6 @@ Behavior that is missing, inconsistent with what the UI says, or only half wired
 
 | Gap | Effect | Where |
 | --- | --- | --- |
-| Hub heading says "Top signal this week" | The default grid is all-time top Signal, not weekly | `DiscoveryGrid` |
-| "Hide Low-Originality Forks" hides non-forks too | Filters on Originality < 2.5 for every project, fork or not | `searchProjects` |
-| Search state isn't in the URL | Filtered results can't be bookmarked or shared, unlike admin lists | `DiscoveryGrid` |
 | AI-Assisted is self-declared only | The tooltip mentions "community-verified" but no verification exists | `AiTag` |
 | Fork parent on unclaimed projects can't be corrected in the UI | Only a maintainer can change an existing parent | `linkForkParent` |
 | `users.reputation_score` is unused | Column exists from the original plan; nothing reads or writes it | `drizzle/schema.ts` |

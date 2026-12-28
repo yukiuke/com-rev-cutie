@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, domAnimation, LazyMotion, m } from "motion/react";
 import type { ProjectType } from "@db/schema";
 import type { EcosystemPulse as Pulse, ProjectCard } from "@/lib/queries";
@@ -17,13 +17,67 @@ function toParams(s: SearchState): string {
   return p.toString();
 }
 
-export function useProjectSearch(initial: ProjectCard[]) {
-  const [search, setSearch] = useState<SearchState>(EMPTY_SEARCH);
+function sameSearch(a: SearchState, b: SearchState): boolean {
+  return (
+    a.q === b.q &&
+    a.hideLowOriginality === b.hideLowOriginality &&
+    a.types.join(",") === b.types.join(",") &&
+    a.os.join(",") === b.os.join(",")
+  );
+}
+
+function syncSearchUrl(search: SearchState) {
+  const qs = toParams(search);
+  window.history.replaceState(null, "", qs ? `/?${qs}` : "/");
+}
+
+function normalizeQuery(qs: string): string {
+  return new URLSearchParams(qs.startsWith("?") ? qs.slice(1) : qs).toString();
+}
+
+function hubSearchKey(s: SearchState): string {
+  return `${s.q}\0${s.types.join(",")}\0${s.os.join(",")}\0${s.hideLowOriginality ? "1" : "0"}`;
+}
+
+export function useProjectSearch(initial: ProjectCard[], initialSearch: SearchState) {
+  const [search, setSearch] = useState<SearchState>(initialSearch);
   const [results, setResults] = useState<ProjectCard[]>(initial);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
+  const serverSearchKey = hubSearchKey(initialSearch);
+  const lastServerSearchKey = useRef(serverSearchKey);
+  const searchRef = useRef(search);
+  searchRef.current = search;
 
   useEffect(() => {
-    if (isEmptySearch(search)) {
+    syncSearchUrl(search);
+  }, [search]);
+
+  // Next.js client navigations (logo Link to /) reuse this hook, so useState
+  // would otherwise keep the previous filters. replaceState does not change
+  // the server-parsed initialSearch, so in-progress typing is left alone.
+  useEffect(() => {
+    const applyServerSearch = () => {
+      setSearch(initialSearch);
+      setResults(initial);
+      setStatus("idle");
+    };
+
+    if (lastServerSearchKey.current !== serverSearchKey) {
+      lastServerSearchKey.current = serverSearchKey;
+      applyServerSearch();
+      return;
+    }
+
+    const urlKey = normalizeQuery(window.location.search);
+    const clientKey = normalizeQuery(toParams(searchRef.current));
+    if (urlKey === clientKey) return;
+    // Same server snapshot as first paint, but a later navigation changed the
+    // address bar (for example / → typed filters → logo back to /).
+    if (urlKey === normalizeQuery(toParams(initialSearch))) applyServerSearch();
+  }, [initial, initialSearch, serverSearchKey]);
+
+  useEffect(() => {
+    if (sameSearch(search, initialSearch)) {
       setResults(initial);
       setStatus("idle");
       return;
@@ -45,22 +99,24 @@ export function useProjectSearch(initial: ProjectCard[]) {
       clearTimeout(timer);
       ctrl.abort();
     };
-  }, [search, initial]);
+  }, [search, initial, initialSearch]);
 
   return { search, setSearch, results, status };
 }
 
 export function DiscoveryGrid({
   initial,
+  initialSearch = EMPTY_SEARCH,
   header,
   pulse,
 }: {
   initial: ProjectCard[];
+  initialSearch?: SearchState;
   header: React.ReactNode;
   pulse: Pulse;
 }) {
   const resultsId = useId();
-  const { search, setSearch, results, status } = useProjectSearch(initial);
+  const { search, setSearch, results, status } = useProjectSearch(initial, initialSearch);
   const filtering = !isEmptySearch(search);
 
   const selectType = (type: ProjectType) => {
@@ -83,7 +139,7 @@ export function DiscoveryGrid({
       <section id={resultsId} aria-live="polite" aria-busy={status === "loading"} className="lg:col-span-6">
         <div className="mb-3 flex items-baseline justify-between px-1">
           <h2 className="text-sm font-bold tracking-wide text-ink/70 uppercase">
-            {filtering ? `${results.length} matching projects` : "Top signal this week"}
+            {filtering ? `${results.length} matching projects` : "Top signal"}
           </h2>
           {status === "loading" && <span className="text-xs text-ink/50">Searching…</span>}
           {status === "error" && <span className="text-xs text-ink">Search failed. Try again.</span>}
