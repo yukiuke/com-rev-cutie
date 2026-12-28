@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { atLeast } from "@/lib/auth/tiers";
+import { db } from "@/lib/db";
 import { getProjectDetail, listProjectOptions } from "@/lib/queries";
 import { relativeTime } from "@/lib/format";
+import { actorOwnsRepo, loadForgeLogins } from "@/lib/services/mutations";
 import { slugSchema } from "@/lib/validation/schemas";
 import { getViewer } from "@/lib/viewer";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
@@ -10,6 +12,7 @@ import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "@/com
 import { TestimonialWall } from "@/components/bento/TestimonialWall";
 import { HelpLink } from "@/components/HelpLink";
 import { CheckIcon } from "@/components/icons";
+import { ClaimProject } from "@/components/project/ClaimProject";
 import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
 import { PublishReleaseForm } from "@/components/project/PublishReleaseForm";
@@ -50,6 +53,10 @@ export default async function ProjectPage({ params }: Params) {
   const canLinkFork = viewer ? atLeast(viewer.tier, "tier_2_developer") : false;
   const forkOptions = canLinkFork ? await listProjectOptions() : [];
   const releaseOptions = releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }));
+  let canClaim = false;
+  if (viewer && !project.maintainerUserId && project.repoUrl) {
+    canClaim = actorOwnsRepo({ forgeLogins: await loadForgeLogins(db(), viewer.id) }, project.repoUrl);
+  }
 
   return (
     <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 py-6 sm:px-6 lg:grid-cols-6">
@@ -113,6 +120,9 @@ export default async function ProjectPage({ params }: Params) {
             {new URL(project.repoUrl).host}
             {new URL(project.repoUrl).pathname}
           </a>
+        )}
+        {!project.maintainerUserId && (
+          <ClaimProject slug={project.slug} projectId={project.id} canClaim={canClaim} />
         )}
       </section>
 

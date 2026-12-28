@@ -20,7 +20,7 @@ Provider setup and environment variables are in the root [README](../README.md#a
 | Unverified | Email magic link only | Write reviews (unless an admin raised the minimum) | 0.4× |
 | Community | Discord, Steam, or a GitHub/GitLab account with no public repos | Submit projects, file security reports | 1.0× |
 | Developer | GitHub or GitLab account with at least one public repo | Link fork parents, inspect SHA-256 / CI | 1.6× (2.0× for Originality and security reports) |
-| Maintainer | Submitting a project whose repo owner matches your linked GitHub or GitLab login | Publish releases for your own projects | Same as Developer, but **0** on your own projects |
+| Maintainer | Submitting a project whose repo owner matches your linked GitHub or GitLab login, or later claiming an unclaimed project you own | Publish releases for your own projects | Same as Developer, but **0** on your own projects |
 
 Two more factors apply to every user (details in [06 · Scoring engine](06-scoring-engine.md)):
 
@@ -199,9 +199,14 @@ flowchart TD
   Parse --> Host{"Host?"}
   Host -->|codeberg.org| None["No Codeberg sign-in: project has no maintainer"]
   Host -->|github.com or gitlab.com| Login{"Linked account on that host whose stored login equals the repo owner (case-insensitive)?"}
-  Login -->|no| None2["Project created without a maintainer; owner can't claim it later from the UI yet"]
+  Login -->|no| None2["Project created without a maintainer"]
   Login -->|yes| Owner["projects.maintainer_user_id = you; tier raised to Maintainer in the same transaction"]
+  None2 --> Later{"Later: signed-in user whose linked login matches the repo owner claims it?"}
+  Later -->|yes| Owner
+  Later -->|no| Stay["Stays unclaimed"]
   Owner --> Powers["Publish releases; your reviews show as zero-weight 'Maintainer notes'; can't report your own project"]
 ```
 
-Repos owned by an organization (`github.com/some-org/repo`) can't be claimed, because the owner segment is an organization, not a personal login. The submit form tells the user their status in advance (see [07 · Project submission](07-project-submission.md)).
+A signed-in user can claim an unclaimed project from `/p/<slug>` when their linked GitHub or GitLab login matches the repository owner (`actorOwnsRepo`, the same rule as submission). The claim locks the project row, sets `maintainer_user_id`, raises the claimant to Maintainer, and enqueues score recalculation so that user's reviews on the project become weight 0. A second claim, or a claim of an already maintained project, returns 409. A user who does not own the repo gets 403.
+
+Repos owned by an organization (`github.com/some-org/repo`) can't be claimed, because the owner segment is an organization, not a personal login. Codeberg repos, and projects with no repository, also stay unclaimed. Staff assignment is out of scope. The submit form tells the user their status in advance (see [07 · Project submission](07-project-submission.md)).

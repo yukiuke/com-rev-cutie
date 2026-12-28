@@ -176,6 +176,8 @@ export const linkForkParentSchema = z.strictObject({
   parentProjectId: z.uuid(),
 });
 
+export const claimProjectSchema = z.strictObject({ projectId: z.uuid() });
+
 const csvEnum = <T extends readonly [string, ...string[]]>(values: T) =>
   z
     .string()

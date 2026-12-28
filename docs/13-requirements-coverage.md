@@ -38,7 +38,7 @@ flowchart TD
 | Distill that analysis to a large audience intuitively | Done | Sentiment badge, shield, single Signal number, hover breakdown with "points lost", sparklines, score history, scoring explainer with real curves, FAQ help links on every label | [02](02-discovery-and-search.md), [03](03-project-page.md) |
 | Explore more rating metrics with synergy | Done | Setup ease axis; OS compatibility; CI builds, open source, asset-free; score history; Ecosystem Pulse | [03](03-project-page.md) |
 | Verified vs unverified users via connected accounts (OAuth or lighter) | Done | Four trust tiers from GitHub, GitLab, Discord, Steam, email; linked accounts page; tiers only rise | [04](04-accounts-and-trust.md) |
-| Verification adds trust and weight | Done | 0.4× / 1.0× / 1.6× (2.0×) multipliers; maintainer ownership via linked forge login | [04](04-accounts-and-trust.md) |
+| Verification adds trust and weight | Done | 0.4× / 1.0× / 1.6× (2.0×) multipliers; maintainer ownership via linked forge login, including a later claim of an unclaimed project | [04](04-accounts-and-trust.md) |
 | UI: chill color scheme | Done | Lavender, ink, mint and mauve palette with a contrast rule for mint | [01](01-architecture.md#design-system) |
 | UI: pleasant for information delivery | Done | Bento tiles, progressive disclosure, accessible charts | [02](02-discovery-and-search.md) |
 | UI: dashboard look and feel | Done | Bento grid hub, Ecosystem Pulse tiles, project dashboard | [02](02-discovery-and-search.md), [03](03-project-page.md) |
@@ -50,7 +50,6 @@ Behavior that is missing, inconsistent with what the UI says, or only half wired
 
 | Gap | Effect | Where |
 | --- | --- | --- |
-| No way to claim a project after it's listed | The submit form says "the owner can claim it later", but a maintainer can only be set at creation, and the duplicate check blocks the owner from resubmitting. The real owner can't publish releases or attach hashes. | `createProject`, `RepoPreviewCard` |
 | Helpful votes have no UI | `helpful_upvotes` raises reviewer weight (up to +0.25) and sorts the wall, but only the seed script sets it | `TestimonialWall`, `weights.ts` |
 | Reviews can't be edited or withdrawn | Authors are stuck with a review until a newer release exists | `submitReview` |
 | Hub heading says "Top signal this week" | The default grid is all-time top Signal, not weekly | `DiscoveryGrid` |

@@ -186,9 +186,14 @@ When an IGDB game is chosen, the server checks whether Wikidata links that IGDB 
 
 The same mutation is available as `POST /api/projects` for API clients, taking a `gameId` of an existing game instead of a catalog choice.
 
+## Claiming after listing
+
+If someone else listed your GitHub or GitLab repository, open `/p/<slug>` and press **Claim**. The same `actorOwnsRepo` check used at submission applies: your linked forge login must match the repo owner. Success sets you as maintainer, raises you to Maintainer tier, and refreshes scores so your reviews on that project count as zero-weight maintainer notes. If you are signed in but cannot claim, the page asks you to link the owning GitHub or GitLab account.
+
 ## Known gaps
 
-- **No later claim.** The "someone else's project" message says the owner can claim it later, but there's no claim flow. `maintainer_user_id` is only set at creation, and the duplicate-repo check stops the real owner from resubmitting. The admin panel has no control for it either, so today only a direct database update can assign a maintainer afterwards.
 - **Organization repos can't be claimed**, because ownership compares the repo's owner segment to a personal login.
 - **Codeberg projects never get a maintainer.** See [SECURITY-README.md](../SECURITY-README.md#known-gaps) for the knock-on effects on the trust index.
+- **Projects with no repository stay unclaimed.**
+- **Staff cannot assign a maintainer** from the admin panel.
 - **`is_asset_free` is self-declared** and never re-checked.

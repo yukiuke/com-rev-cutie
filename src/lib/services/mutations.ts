@@ -266,6 +266,28 @@ export async function createProject(
   return project;
 }
 
+export async function claimProject(db: Database, actor: Actor, projectId: string, hooks: MutationHooks = {}) {
+  await guard(actor, "claimProject", hooks);
+  const project = await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(projects).where(eq(projects.id, projectId)).for("update").limit(1);
+    if (!row) throw new MutationError(404, "Project not found.");
+    if (row.maintainerUserId) throw new MutationError(409, "This project already has a maintainer.");
+    if (!row.repoUrl || !actorOwnsRepo(actor, row.repoUrl)) {
+      throw new MutationError(403, "Link the GitHub or GitLab account that owns this repository to claim it.");
+    }
+    const [updated] = await tx
+      .update(projects)
+      .set({ maintainerUserId: actor.id })
+      .where(and(eq(projects.id, projectId), isNull(projects.maintainerUserId)))
+      .returning();
+    if (!updated) throw new MutationError(409, "This project already has a maintainer.");
+    await tx.update(users).set({ tier: maxTier(actor.tier, "tier_3_maintainer") }).where(eq(users.id, actor.id));
+    return updated;
+  });
+  await changed(hooks, project.id);
+  return project;
+}
+
 export async function publishProjectRelease(
   db: Database,
   actor: Actor,
