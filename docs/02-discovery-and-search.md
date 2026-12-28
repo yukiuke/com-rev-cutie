@@ -185,7 +185,7 @@ Trigram GIN indexes on `projects.name` and `games.title` keep fuzzy search fast 
 
 ```mermaid
 flowchart TD
-  Req([GET /?q=&type=&os=&hideLowOriginality=]) --> Parse["projectSearchSchema.parse(searchParams)"]
+  Req([GET /?q=&type=&os=&hideLowOriginality=]) --> Parse["projectSearchSchema.safeParse(searchParams); invalid query falls back to an empty search"]
   Parse --> Parallel["Promise.all"]
   Parallel --> S["searchProjects: parsed q, type, os, hideLowOriginality, limit 24"]
   Parallel --> P["getEcosystemPulse: counts, STI histogram, 30-day review series, tier and type counts"]

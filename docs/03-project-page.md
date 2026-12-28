@@ -2,7 +2,7 @@
 
 ## What it is
 
-`/p/<slug>` is everything known about one project: its scores and why, its releases and their scan results, how it runs on each OS, where it sits in its fork family, how its scores changed over time, and every review. It's also where signed-in users act on the project: review it, report it, link its fork parent, or publish a release if they maintain it.
+`/p/<slug>` is everything known about one project: its scores and why, its releases and their scan results, how it runs on each OS, where it sits in its fork family, how its scores changed over time, and every review. It's also where signed-in users act on the project: claim it if they own the repository, review it, mark reviews helpful, report a security issue or undisclosed AI use, link its fork parent, or publish a release if they maintain it.
 
 The page is server-rendered on every request. An invalid or unknown slug shows the 404 page ("That project isn't indexed (yet).").
 
@@ -24,8 +24,10 @@ flowchart TD
   Hero --> Trend["Score history: 30 days, 90 days, 1 year"]
   Wall --> Act{"Want to contribute?"}
   Act -->|signed out| SignIn["'Sign in to leave a version-pinned review'"]
-  Act -->|signed in| Review(["Write a review — see 05"])
+  Act -->|signed in| Review(["Write, edit, or withdraw a review, or mark someone else's review helpful — see 05"])
+  Act -->|owns the repo and project is unclaimed| Claim(["Claim the project — see 04"])
   Act -->|Community tier or higher| Report(["Report a security issue — see 09"])
+  Act -->|Community tier or higher, project not tagged AI-Assisted| Ai(["Report undisclosed AI use — see 10"])
   Act -->|Developer tier or higher| Fork(["Link fork parent — see 10"])
   Act -->|verified maintainer| Publish(["Publish a release — see 08"])
 ```
