@@ -11,6 +11,7 @@ import {
   banIp,
   banUser,
   createFlags,
+  moderateAiReport,
   moderateSecurityReport,
   previewIpBan,
   purgeReviews,
@@ -34,6 +35,7 @@ import {
   flagSchema,
   ipBanSchema,
   ipUnbanSchema,
+  moderateAiReportSchema,
   moderateSecurityReportSchema,
   purgeReviewSchema,
   removeReviewSchema,
@@ -107,6 +109,14 @@ export async function moderateReportAction(raw: unknown) {
   return adminRun(async (actor) => {
     await moderateSecurityReport(db(), actor, moderateSecurityReportSchema.parse(raw));
     return "Report updated. Scores will refresh in a few seconds.";
+  }, { publicPages: true });
+}
+
+export async function moderateAiReportAction(raw: unknown) {
+  return adminRun(async (actor) => {
+    const input = moderateAiReportSchema.parse(raw);
+    await moderateAiReport(db(), actor, input);
+    return input.status === "confirmed" ? "Report confirmed. The AI-Assisted tag is now shown." : "Report rejected.";
   }, { publicPages: true });
 }
 

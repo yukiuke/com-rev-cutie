@@ -10,6 +10,7 @@ export const PERMISSIONS = [
   "flag.resolve",
   "report.moderate",
   "report.reopen",
+  "ai.moderate",
   "user.ban",
   "user.ban_staff",
   "ip.view",
@@ -29,6 +30,7 @@ const MODERATOR: readonly Permission[] = [
   "flag.create",
   "flag.resolve",
   "report.moderate",
+  "ai.moderate",
   "user.ban",
   "game.edit",
 ];

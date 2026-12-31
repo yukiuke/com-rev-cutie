@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { atLeast } from "@/lib/auth/tiers";
+import { db } from "@/lib/db";
 import { getProjectDetail, listProjectOptions } from "@/lib/queries";
 import { relativeTime } from "@/lib/format";
+import { actorOwnsRepo, loadForgeLogins } from "@/lib/services/mutations";
 import { slugSchema } from "@/lib/validation/schemas";
 import { getViewer } from "@/lib/viewer";
 import { ForkLineageTree } from "@/components/bento/ForkLineageTree";
@@ -10,6 +12,8 @@ import { AiTag, MetricBar, SecurityShield, SentimentPill, TypePill } from "@/com
 import { TestimonialWall } from "@/components/bento/TestimonialWall";
 import { HelpLink } from "@/components/HelpLink";
 import { CheckIcon } from "@/components/icons";
+import { AiReportForm } from "@/components/project/AiReportForm";
+import { ClaimProject } from "@/components/project/ClaimProject";
 import { LinkForkParent } from "@/components/project/LinkForkParent";
 import { OsBreakdownBar } from "@/components/project/OsBreakdownBar";
 import { PublishReleaseForm } from "@/components/project/PublishReleaseForm";
@@ -21,10 +25,10 @@ export const dynamic = "force-dynamic";
 
 type Params = { params: Promise<{ slug: string }> };
 
-async function load(slugParam: string) {
+async function load(slugParam: string, viewerId?: string) {
   const slug = slugSchema.safeParse(slugParam);
   if (!slug.success) return null;
-  return getProjectDetail(slug.data);
+  return getProjectDetail(slug.data, viewerId);
 }
 
 export async function generateMetadata({ params }: Params): Promise<Metadata> {
@@ -42,14 +46,18 @@ function SourceSignal({ on, label }: { on: boolean; label: string }) {
 }
 
 export default async function ProjectPage({ params }: Params) {
-  const detail = await load((await params).slug);
+  const viewer = await getViewer();
+  const detail = await load((await params).slug, viewer?.id);
   if (!detail) notFound();
   const { project, releases, reviews, lineage, history } = detail;
 
-  const viewer = await getViewer();
   const canLinkFork = viewer ? atLeast(viewer.tier, "tier_2_developer") : false;
   const forkOptions = canLinkFork ? await listProjectOptions() : [];
   const releaseOptions = releases.map(({ id, versionTag, isLatest }) => ({ id, versionTag, isLatest }));
+  let canClaim = false;
+  if (viewer && !project.maintainerUserId && project.repoUrl) {
+    canClaim = actorOwnsRepo({ forgeLogins: await loadForgeLogins(db(), viewer.id) }, project.repoUrl);
+  }
 
   return (
     <main className="mx-auto grid w-full max-w-7xl grid-cols-1 gap-4 px-4 py-6 sm:px-6 lg:grid-cols-6">
@@ -59,7 +67,7 @@ export default async function ProjectPage({ params }: Params) {
           <SentimentPill badge={project.sentiment} />
           <SecurityShield sti={project.sti} size="lg" />
           <HelpLink id="security-shield" label="What does the shield number mean?" dark />
-          {project.aiAssisted && <AiTag />}
+          {project.aiAssisted && project.aiAssistedSource && <AiTag source={project.aiAssistedSource} />}
         </div>
         <div>
           <h1 className="text-3xl font-black tracking-tight sm:text-4xl">{project.name}</h1>
@@ -114,6 +122,9 @@ export default async function ProjectPage({ params }: Params) {
             {new URL(project.repoUrl).pathname}
           </a>
         )}
+        {!project.maintainerUserId && (
+          <ClaimProject slug={project.slug} projectId={project.id} canClaim={canClaim} />
+        )}
       </section>
 
       <ReleasePanel releases={releases} repoUrl={project.repoUrl} hasCiBuilds={project.hasCiBuilds} />
@@ -163,12 +174,18 @@ export default async function ProjectPage({ params }: Params) {
       <ScoreHistoryPanel history={history} />
 
       <div className="lg:col-span-6">
-        <TestimonialWall reviews={reviews} releases={releases} />
+        <TestimonialWall reviews={reviews} releases={releases} slug={project.slug} />
       </div>
 
       <div className="flex flex-col gap-4 lg:col-span-6">
         <ReviewForm slug={project.slug} releases={releaseOptions} />
         <SecurityReportForm slug={project.slug} releases={releaseOptions} />
+        {viewer &&
+          atLeast(viewer.tier, "tier_1_community") &&
+          !project.aiAssisted &&
+          viewer.id !== project.maintainerUserId && (
+            <AiReportForm slug={project.slug} projectId={project.id} />
+          )}
       </div>
     </main>
   );

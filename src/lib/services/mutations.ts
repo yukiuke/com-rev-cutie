@@ -1,10 +1,12 @@
 import { and, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   accounts,
+  aiReports,
   games,
   projectReleases,
   projects,
   projectScoreSummaries,
+  reviewHelpfulVotes,
   reviews,
   securityReports,
   userBans,
@@ -23,6 +25,10 @@ import type {
   CreateReleaseInput,
   CreateReviewInput,
   CreateSecurityReportInput,
+  SubmitAiReportInput,
+  UpdateReviewInput,
+  VoteReviewInput,
+  WithdrawReviewInput,
 } from "@/lib/validation/schemas";
 import { getSiteSettings } from "@/lib/settings";
 import { recordIpEvent } from "./access";
@@ -244,6 +250,7 @@ export async function createProject(
         repoUrl,
         gameVersion: input.gameVersion || null,
         maintainerUserId: ownsRepo ? actor.id : null,
+        aiAssistedSource: input.aiAssistedTag ? "disclosed" : null,
       })
       .returning()
       .catch((err: unknown) => {
@@ -262,6 +269,28 @@ export async function createProject(
 
   await recordIpEvent(db, actor.id, actor.ip, "project");
   if (project.repoUrl && !hooks.onProjectChanged) await enqueueTelemetrySync(project.id);
+  await changed(hooks, project.id);
+  return project;
+}
+
+export async function claimProject(db: Database, actor: Actor, projectId: string, hooks: MutationHooks = {}) {
+  await guard(actor, "claimProject", hooks);
+  const project = await db.transaction(async (tx) => {
+    const [row] = await tx.select().from(projects).where(eq(projects.id, projectId)).for("update").limit(1);
+    if (!row) throw new MutationError(404, "Project not found.");
+    if (row.maintainerUserId) throw new MutationError(409, "This project already has a maintainer.");
+    if (!row.repoUrl || !actorOwnsRepo(actor, row.repoUrl)) {
+      throw new MutationError(403, "Link the GitHub or GitLab account that owns this repository to claim it.");
+    }
+    const [updated] = await tx
+      .update(projects)
+      .set({ maintainerUserId: actor.id })
+      .where(and(eq(projects.id, projectId), isNull(projects.maintainerUserId)))
+      .returning();
+    if (!updated) throw new MutationError(409, "This project already has a maintainer.");
+    await tx.update(users).set({ tier: maxTier(actor.tier, "tier_3_maintainer") }).where(eq(users.id, actor.id));
+    return updated;
+  });
   await changed(hooks, project.id);
   return project;
 }
@@ -341,6 +370,103 @@ export async function submitReview(
   return row;
 }
 
+async function loadOwnReview(db: Database, actor: Actor, reviewId: string) {
+  const [review] = await db.select().from(reviews).where(eq(reviews.id, reviewId)).limit(1);
+  if (!review) throw new MutationError(404, "Review not found.");
+  if (review.userId !== actor.id) throw new MutationError(403, "You can only change your own review.");
+  if (review.removedAt || review.withdrawnAt) {
+    throw new MutationError(409, "This review can no longer be changed.");
+  }
+  return review;
+}
+
+export async function updateReview(
+  db: Database,
+  actor: Actor,
+  input: UpdateReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const { minReviewTier } = await getSiteSettings(db);
+  requireTier(actor, minReviewTier, "Reviewing");
+  const review = await loadOwnReview(db, actor, input.reviewId);
+  await guard(actor, "submitReview", hooks);
+
+  const [row] = await db
+    .update(reviews)
+    .set({
+      os: input.os,
+      arch: input.arch,
+      hardwareNotes: input.hardwareNotes || null,
+      performanceScore: input.performanceScore,
+      originalityScore: input.originalityScore,
+      completenessScore: input.completenessScore,
+      setupEaseScore: input.setupEaseScore,
+      tags: input.tags,
+      body: input.body || null,
+    })
+    .where(and(eq(reviews.id, review.id), isNull(reviews.withdrawnAt), isNull(reviews.removedAt)))
+    .returning();
+  if (!row) throw new MutationError(409, "This review can no longer be changed.");
+
+  await changed(hooks, review.projectId);
+  return row;
+}
+
+export async function withdrawReview(
+  db: Database,
+  actor: Actor,
+  input: WithdrawReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const review = await loadOwnReview(db, actor, input.reviewId);
+  await guard(actor, "withdrawReview", hooks);
+
+  const [row] = await db
+    .update(reviews)
+    .set({ withdrawnAt: new Date() })
+    .where(and(eq(reviews.id, review.id), isNull(reviews.withdrawnAt), isNull(reviews.removedAt)))
+    .returning();
+  if (!row) throw new MutationError(409, "This review can no longer be changed.");
+
+  await changed(hooks, review.projectId);
+  return row;
+}
+
+export async function setReviewHelpful(
+  db: Database,
+  actor: Actor,
+  input: VoteReviewInput,
+  hooks: MutationHooks = {},
+) {
+  const [review] = await db.select().from(reviews).where(eq(reviews.id, input.reviewId)).limit(1);
+  if (!review || review.removedAt || review.withdrawnAt) throw new MutationError(404, "Review not found.");
+  if (review.userId === actor.id) throw new MutationError(403, "You cannot vote on your own review.");
+  await guard(actor, "reviewVote", hooks);
+
+  const helpfulUpvotes = await db.transaction(async (tx) => {
+    if (input.helpful) {
+      await tx
+        .insert(reviewHelpfulVotes)
+        .values({ reviewId: review.id, userId: actor.id })
+        .onConflictDoNothing();
+    } else {
+      await tx
+        .delete(reviewHelpfulVotes)
+        .where(and(eq(reviewHelpfulVotes.reviewId, review.id), eq(reviewHelpfulVotes.userId, actor.id)));
+    }
+    const [counted] = await tx
+      .select({ n: sql<number>`count(*)::int`.mapWith(Number) })
+      .from(reviewHelpfulVotes)
+      .where(eq(reviewHelpfulVotes.reviewId, review.id));
+    const n = counted?.n ?? 0;
+    await tx.update(reviews).set({ helpfulUpvotes: n }).where(eq(reviews.id, review.id));
+    return n;
+  });
+
+  await changed(hooks, review.projectId);
+  return { reviewId: review.id, helpfulUpvotes };
+}
+
 export async function submitSecurityReport(
   db: Database,
   actor: Actor,
@@ -370,6 +496,42 @@ export async function submitSecurityReport(
 
   await recordIpEvent(db, actor.id, actor.ip, "security_report");
   await changed(hooks, target.projectId);
+  return row!;
+}
+
+export async function submitAiReport(
+  db: Database,
+  actor: Actor,
+  input: SubmitAiReportInput,
+  hooks: MutationHooks = {},
+) {
+  requireTier(actor, "tier_1_community", "Filing an AI-assisted report");
+  const [project] = await db
+    .select({
+      id: projects.id,
+      maintainerUserId: projects.maintainerUserId,
+      aiAssistedTag: projects.aiAssistedTag,
+    })
+    .from(projects)
+    .where(eq(projects.id, input.projectId))
+    .limit(1);
+  if (!project) throw new MutationError(404, "Project not found.");
+  if (project.maintainerUserId === actor.id) {
+    throw new MutationError(403, "Maintainers cannot file AI-assisted reports against their own project.");
+  }
+  if (project.aiAssistedTag) {
+    throw new MutationError(409, "This project already shows the AI-Assisted tag.");
+  }
+  await guard(actor, "aiReport", hooks);
+
+  const [row] = await db
+    .insert(aiReports)
+    .values({ projectId: project.id, reporterId: actor.id, note: input.note })
+    .returning()
+    .catch((err: unknown) => {
+      if (pgCode(err) === "23505") throw new MutationError(409, "You already have a pending AI-assisted report on this project.");
+      throw err;
+    });
   return row!;
 }
 

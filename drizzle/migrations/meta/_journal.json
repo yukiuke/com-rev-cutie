@@ -64,6 +64,27 @@
       "when": 1798154398449,
       "tag": "0008_game_catalog",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798420000000,
+      "tag": "0009_review_votes",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798500000000,
+      "tag": "0010_review_withdraw",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798580000000,
+      "tag": "0011_ai_reports",
+      "breakpoints": true
     }
   ]
 }

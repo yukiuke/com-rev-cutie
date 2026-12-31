@@ -56,7 +56,7 @@ flowchart TD
 │ └──────────────────────────────────────┘ │            │           │
 │  hero tile, dark, 4 columns              │ Pulse, 2 columns       │
 ├──────────────────────────────────────────┴────────────────────────┤
-│ TOP SIGNAL THIS WEEK                                              │
+│ TOP SIGNAL                                                        │
 │ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐               │
 │ │ card     │ │ card     │ │ card     │ │ card     │  4 per row    │
 │ └──────────┘ └──────────┘ └──────────┘ └──────────┘               │
@@ -77,6 +77,7 @@ On tablets the results grid shows two cards per row; on phones everything stacks
 - **Expanded**: when the input is focused, or whenever any filter is active, a drawer slides open beneath it with three rows: Type chips (Decomp, Recomp, Port, Mod, Plugin), OS chips (Win, SteamOS, macOS, Android), and the **Hide Low-Originality Forks** toggle. **Clear all** appears when anything is set.
 - `Ctrl/⌘ K` focuses and selects the input from anywhere on the hub. `Esc` closes the drawer.
 - Chips are multi-select. Within a row the choices are OR'd together; rows are AND'd.
+- The hub reads and writes `q`, `type`, `os`, and `hideLowOriginality` on `/`. Changing filters updates the address bar with `history.replaceState`, so a refresh or shared link restores the same filters. Typing does not create a history entry per keystroke. An empty search uses `/` with no query.
 - While a request is in flight the heading shows "Searching…"; a failed request shows "Search failed. Try again."
 
 ### Project card (three layers)
@@ -111,7 +112,7 @@ Resting layer, always visible:
 | Name, game, version, platform | Game version only when the project targets a specific revision or region |
 | Sentiment pill | "Overwhelmingly Positive" through "Overwhelmingly Negative", or "Unrated" |
 | Fork pill | The project has a fork parent |
-| AI-Assisted pill | The submitter disclosed meaningful AI generation |
+| AI-Assisted pill | The submitter disclosed meaningful AI assistance, or staff confirmed a community report. Hover for which. |
 | Your-OS pill, e.g. `WIN 4.3` | Average rating from reviewers on the visitor's detected OS, only if any exist |
 | "N weighted reviews" and the big number | Count of reviews that carry weight, and the Signal (0–100) |
 
@@ -147,9 +148,10 @@ sequenceDiagram
   participant L as Redis rate limiter
   participant Q as searchProjects()
   participant DB as Postgres
-  U->>U: State changes (query, chips), wait 200 ms, abort any older request
-  alt every field empty
-    U->>U: Show the server-rendered initial 24 cards
+  U->>U: State changes (query, chips); history.replaceState writes q, type, os, hideLowOriginality
+  U->>U: Wait 200 ms, abort any older request
+  alt search matches the server-rendered URL state
+    U->>U: Show the server-rendered matching first page
   else
     U->>R: ?q=…&type=decomp,port&os=windows&hideLowOriginality=1
     R->>L: rateLimit("search", client IP) — 60 per minute
@@ -174,7 +176,7 @@ How the query is built (`src/lib/queries.ts`):
 | Text `q` | `name ILIKE %q%` or `games.title ILIKE %q%` or `game_version ILIKE %q%`, or trigram `word_similarity(q, name or title) >= 0.35`. The threshold is below `pg_trgm`'s default so short typos like "smsh" still match. `%`, `_` and `\` in the query are escaped. |
 | Type chips | `projects.type IN (…)` |
 | OS chips | `os_breakdown ?| ARRAY[…]`: the project has at least one weighted review on one of the chosen OSes |
-| Hide Low-Originality Forks | `weighted_originality >= 2.5` (this hides any low-originality project, not only forks) |
+| Hide Low-Originality Forks | Keep a project when `parent_project_id` is null, or `COALESCE(weighted_originality, 3.2) >= 2.5`. Hides only forks whose weighted originality is below 2.5. A missing summary counts as 3.2. Non-forks stay visible even if originality is low. |
 | Order | With text: best trigram similarity first, then Signal. Without text: Signal descending. |
 
 Trigram GIN indexes on `projects.name` and `games.title` keep fuzzy search fast without a separate search engine.
@@ -183,14 +185,15 @@ Trigram GIN indexes on `projects.name` and `games.title` keep fuzzy search fast 
 
 ```mermaid
 flowchart TD
-  Req([GET /]) --> Parallel["Promise.all"]
-  Parallel --> S["searchProjects: empty query, limit 24"]
+  Req([GET /?q=&type=&os=&hideLowOriginality=]) --> Parse["projectSearchSchema.safeParse(searchParams); invalid query falls back to an empty search"]
+  Parse --> Parallel["Promise.all"]
+  Parallel --> S["searchProjects: parsed q, type, os, hideLowOriginality, limit 24"]
   Parallel --> P["getEcosystemPulse: counts, STI histogram, 30-day review series, tier and type counts"]
   Parallel --> L["getFeaturedLineage: the root project with the most direct forks, then its full tree"]
-  S --> Render[Server-render the grid]
+  S --> Render[Server-render the matching first page]
   P --> Render
   L --> Render
-  Render --> Client["Client: UserContextProvider detects OS, so cards show the visitor's OS rating first"]
+  Render --> Client["Client: initialize search from the URL; filter changes use history.replaceState; empty search is / with no query"]
 ```
 
 OS detection runs only in the browser (`detectOs` reads the user agent and `navigator.userAgentData`). Nothing about the visitor's OS is sent to the server.

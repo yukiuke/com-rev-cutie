@@ -34,11 +34,11 @@ flowchart TD
 | **Security**: anyone can lie and say "VIRUS", or be on an old version | Done | Reports need sandbox evidence from allowlisted hosts and moderator verification; reporter weight; reports pinned to releases and cleared by a newer clean scan; automated VirusTotal and source signals | [09](09-security-reports.md), [SECURITY-README](../SECURITY-README.md) |
 | **Intention**: thrown out for clout? Relies on slop | Partly | Completeness axis ("Is it finished, or was it thrown out for clout?") plus Originality. No dedicated intent signal such as maintenance activity in the score; last commit is shown but not scored | [05](05-reviews.md) |
 | All ratings are user-input and user-biased | Done | Weighted, smoothed, decayed aggregation with self-review and stacking defenses | [06](06-scoring-engine.md) |
-| Explore options to validate crowd-sourced opinions | Done | Tier weighting, age ramp, Bayesian prior, version decay, moderation, brigading controls (minimum review tier, bans, IP bans) | [06](06-scoring-engine.md), [11](11-moderation-and-admin.md) |
+| Explore options to validate crowd-sourced opinions | Done | Tier weighting, age ramp, Bayesian prior, version decay, helpful votes, moderation, brigading controls (minimum review tier, bans, IP bans) | [05](05-reviews.md), [06](06-scoring-engine.md), [11](11-moderation-and-admin.md) |
 | Distill that analysis to a large audience intuitively | Done | Sentiment badge, shield, single Signal number, hover breakdown with "points lost", sparklines, score history, scoring explainer with real curves, FAQ help links on every label | [02](02-discovery-and-search.md), [03](03-project-page.md) |
 | Explore more rating metrics with synergy | Done | Setup ease axis; OS compatibility; CI builds, open source, asset-free; score history; Ecosystem Pulse | [03](03-project-page.md) |
 | Verified vs unverified users via connected accounts (OAuth or lighter) | Done | Four trust tiers from GitHub, GitLab, Discord, Steam, email; linked accounts page; tiers only rise | [04](04-accounts-and-trust.md) |
-| Verification adds trust and weight | Done | 0.4× / 1.0× / 1.6× (2.0×) multipliers; maintainer ownership via linked forge login | [04](04-accounts-and-trust.md) |
+| Verification adds trust and weight | Done | 0.4× / 1.0× / 1.6× (2.0×) multipliers; maintainer ownership via linked forge login, including a later claim of an unclaimed project | [04](04-accounts-and-trust.md) |
 | UI: chill color scheme | Done | Lavender, ink, mint and mauve palette with a contrast rule for mint | [01](01-architecture.md#design-system) |
 | UI: pleasant for information delivery | Done | Bento tiles, progressive disclosure, accessible charts | [02](02-discovery-and-search.md) |
 | UI: dashboard look and feel | Done | Bento grid hub, Ecosystem Pulse tiles, project dashboard | [02](02-discovery-and-search.md), [03](03-project-page.md) |
@@ -50,13 +50,7 @@ Behavior that is missing, inconsistent with what the UI says, or only half wired
 
 | Gap | Effect | Where |
 | --- | --- | --- |
-| No way to claim a project after it's listed | The submit form says "the owner can claim it later", but a maintainer can only be set at creation, and the duplicate check blocks the owner from resubmitting. The real owner can't publish releases or attach hashes. | `createProject`, `RepoPreviewCard` |
-| Helpful votes have no UI | `helpful_upvotes` raises reviewer weight (up to +0.25) and sorts the wall, but only the seed script sets it | `TestimonialWall`, `weights.ts` |
-| Reviews can't be edited or withdrawn | Authors are stuck with a review until a newer release exists | `submitReview` |
-| Hub heading says "Top signal this week" | The default grid is all-time top Signal, not weekly | `DiscoveryGrid` |
-| "Hide Low-Originality Forks" hides non-forks too | Filters on Originality < 2.5 for every project, fork or not | `searchProjects` |
-| Search state isn't in the URL | Filtered results can't be bookmarked or shared, unlike admin lists | `DiscoveryGrid` |
-| AI-Assisted is self-declared only | The tooltip mentions "community-verified" but no verification exists | `AiTag` |
+| AI-Assisted is self-declared only | Closed: submitter Yes still tags immediately; Community users can file a pending report; staff confirm or reject | `AiTag`, `ai_reports` |
 | Fork parent on unclaimed projects can't be corrected in the UI | Only a maintainer can change an existing parent | `linkForkParent` |
 | `users.reputation_score` is unused | Column exists from the original plan; nothing reads or writes it | `drizzle/schema.ts` |
 | `reviews.base_weight` is stored but not used | Worker recomputes weights live; the stored value can mislead anyone reading the table | `submitReview`, `aggregate.ts` |

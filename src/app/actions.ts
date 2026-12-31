@@ -12,18 +12,28 @@ import { fetchRepoPreview, type RepoReleaseAsset } from "@/lib/forge";
 import { rateLimit } from "@/lib/rateLimit";
 import { parseRepoUrl } from "@/lib/repoUrl";
 import {
+  claimProject,
   linkForkParent,
   MutationError,
   publishProjectRelease,
+  setReviewHelpful,
+  submitAiReport,
   submitReview,
   submitSecurityReport,
+  updateReview,
+  withdrawReview,
   type Actor,
 } from "@/lib/services/mutations";
 import {
+  claimProjectSchema,
   createReleaseSchema,
   createReviewSchema,
   createSecurityReportSchema,
   linkForkParentSchema,
+  submitAiReportSchema,
+  updateReviewSchema,
+  voteReviewSchema,
+  withdrawReviewSchema,
 } from "@/lib/validation/schemas";
 
 export type ActionResult = { ok: true; message: string } | { ok: false; error: string };
@@ -58,6 +68,22 @@ export async function submitReviewAction(slug: string, raw: unknown): Promise<Ac
   });
 }
 
+export async function updateReviewAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = updateReviewSchema.parse(raw);
+    await updateReview(db(), actor, input);
+    return "Review updated. Scores will refresh in a few seconds.";
+  });
+}
+
+export async function withdrawReviewAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = withdrawReviewSchema.parse(raw);
+    await withdrawReview(db(), actor, input);
+    return "Review withdrawn. You cannot post another review on that release.";
+  });
+}
+
 export async function submitSecurityReportAction(slug: string, raw: unknown): Promise<ActionResult> {
   return run(slugArg.parse(slug), async (actor) => {
     const input = createSecurityReportSchema.parse(raw);
@@ -66,11 +92,35 @@ export async function submitSecurityReportAction(slug: string, raw: unknown): Pr
   });
 }
 
+export async function submitAiReportAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = submitAiReportSchema.parse(raw);
+    await submitAiReport(db(), actor, input);
+    return "Report filed for staff review.";
+  });
+}
+
 export async function linkForkParentAction(slug: string, raw: unknown): Promise<ActionResult> {
   return run(slugArg.parse(slug), async (actor) => {
     const input = linkForkParentSchema.parse(raw);
     await linkForkParent(db(), actor, input);
     return "Fork parent linked.";
+  });
+}
+
+export async function setReviewHelpfulAction(slug: string, raw: unknown): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = voteReviewSchema.parse(raw);
+    await setReviewHelpful(db(), actor, input);
+    return input.helpful ? "Marked helpful." : "Vote removed.";
+  });
+}
+
+export async function claimProjectAction(slug: string, projectId: string): Promise<ActionResult> {
+  return run(slugArg.parse(slug), async (actor) => {
+    const input = claimProjectSchema.parse({ projectId });
+    await claimProject(db(), actor, input.projectId);
+    return "You're now the verified maintainer of this project.";
   });
 }
 

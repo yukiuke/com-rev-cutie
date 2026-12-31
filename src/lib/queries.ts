@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import {
   games,
   projectReleases,
@@ -6,9 +6,11 @@ import {
   projectScoreHistory,
   projectScoreSummaries,
   projectType,
+  reviewHelpfulVotes,
   reviews,
   users,
   verificationTier,
+  type AiAssistedSource,
   type OsBreakdown,
   type ProjectType,
   type TargetOs,
@@ -31,6 +33,7 @@ export interface ProjectCard {
   /** Targeted region / revision, when the project declares one. */
   gameVersion: string | null;
   aiAssisted: boolean;
+  aiAssistedSource: AiAssistedSource | null;
   isFork: boolean;
   totalReviews: number;
   performance: number;
@@ -47,6 +50,9 @@ export interface ProjectCard {
 }
 
 export const CARD_HISTORY_DAYS = 30;
+
+/** Visible reviews: not staff-removed and not withdrawn by the author. */
+export const reviewIsPublic = and(isNull(reviews.removedAt), isNull(reviews.withdrawnAt));
 
 /**
  * Lower bound for a history window starting at `start`: the last snapshot on or before `start`
@@ -69,6 +75,7 @@ const cardColumns = {
   gamePlatform: games.originalPlatform,
   gameVersion: projects.gameVersion,
   aiAssisted: projects.aiAssistedTag,
+  aiAssistedSource: projects.aiAssistedSource,
   isFork: sql<boolean>`${projects.parentProjectId} IS NOT NULL`,
   totalReviews: sql<number>`COALESCE(${projectScoreSummaries.totalReviews}, 0)`.mapWith(Number),
   performance: sql<number>`COALESCE(${projectScoreSummaries.weightedPerformance}, 3.2)`.mapWith(Number),
@@ -108,7 +115,12 @@ export async function searchProjects(input: ProjectSearchInput): Promise<Project
     filters.push(sql`${projectScoreSummaries.osBreakdown} ?| ARRAY[${osList}]::text[]`);
   }
   if (input.hideLowOriginality) {
-    filters.push(gte(projectScoreSummaries.weightedOriginality, LOW_ORIGINALITY_THRESHOLD));
+    filters.push(
+      or(
+        isNull(projects.parentProjectId),
+        gte(sql`COALESCE(${projectScoreSummaries.weightedOriginality}, 3.2)`, LOW_ORIGINALITY_THRESHOLD),
+      )!,
+    );
   }
 
   const order = q
@@ -213,6 +225,7 @@ async function getPulseDistributions() {
         ON r.created_at >= d.day AT TIME ZONE 'UTC'
        AND r.created_at < (d.day + INTERVAL '1 day') AT TIME ZONE 'UTC'
        AND r.removed_at IS NULL
+       AND r.withdrawn_at IS NULL
       GROUP BY d.day
       ORDER BY d.day
     `),
@@ -260,10 +273,10 @@ export async function getEcosystemPulse(): Promise<EcosystemPulse> {
   }>(sql`
     SELECT
       (SELECT COUNT(*)::int FROM ${projects}) AS projects,
-      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.removedAt} IS NULL) AS reviews,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.removedAt} IS NULL AND ${reviews.withdrawnAt} IS NULL) AS reviews,
       (SELECT COUNT(*)::int FROM ${users} WHERE ${users.tier} IN ('tier_2_developer', 'tier_3_maintainer')) AS verified_developers,
       (SELECT AVG(${projectScoreSummaries.securityTrustIndex})::float FROM ${projectScoreSummaries}) AS avg_trust_index,
-      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days' AND ${reviews.removedAt} IS NULL) AS reviews_this_week,
+      (SELECT COUNT(*)::int FROM ${reviews} WHERE ${reviews.createdAt} > NOW() - INTERVAL '7 days' AND ${reviews.removedAt} IS NULL AND ${reviews.withdrawnAt} IS NULL) AS reviews_this_week,
       (SELECT COUNT(*)::int FROM ${projects} WHERE ${projects.parentProjectId} IS NOT NULL) AS forks
   `),
     getPulseDistributions(),
@@ -288,6 +301,7 @@ export interface LineageNode {
   signal: number;
   originality: number;
   aiAssisted: boolean;
+  aiAssistedSource: AiAssistedSource | null;
 }
 
 /** Full lineage tree containing `projectId`: walk to the root, then collect all descendants. */
@@ -301,6 +315,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
     signal: string | null;
     originality: string | null;
     ai_assisted_tag: boolean;
+    ai_assisted_source: AiAssistedSource | null;
   }>(sql`
     WITH RECURSIVE up AS (
       SELECT id, parent_project_id, 0 AS depth FROM projects WHERE id = ${projectId}
@@ -317,7 +332,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
       JOIN down ON c.parent_project_id = down.id
       WHERE down.depth < 32
     )
-    SELECT p.id, p.slug, p.name, p.type, p.parent_project_id, p.ai_assisted_tag,
+    SELECT p.id, p.slug, p.name, p.type, p.parent_project_id, p.ai_assisted_tag, p.ai_assisted_source,
            s.composite_signal_score AS signal, s.weighted_originality AS originality
     FROM down
     JOIN projects p ON p.id = down.id
@@ -333,6 +348,7 @@ export async function getLineage(projectId: string): Promise<LineageNode[]> {
     signal: Number(r.signal ?? 0),
     originality: Number(r.originality ?? 3.2),
     aiAssisted: r.ai_assisted_tag,
+    aiAssistedSource: r.ai_assisted_source,
   }));
 }
 
@@ -376,9 +392,11 @@ export interface ReviewInfo {
   username: string;
   tier: VerificationTier;
   isMaintainer: boolean;
+  votedByViewer: boolean;
+  isOwn: boolean;
 }
 
-export async function getProjectDetail(slug: string) {
+export async function getProjectDetail(slug: string, viewerId?: string) {
   const database = db();
   const [project] = await database
     .select({
@@ -426,11 +444,18 @@ export async function getProjectDetail(slug: string) {
         username: users.username,
         tier: users.tier,
         userId: reviews.userId,
+        votedByViewer: viewerId
+          ? sql<boolean>`exists (
+              select 1 from ${reviewHelpfulVotes}
+              where ${reviewHelpfulVotes.reviewId} = ${reviews.id}
+                and ${reviewHelpfulVotes.userId} = ${viewerId}
+            )`.mapWith(Boolean)
+          : sql<boolean>`false`.mapWith(Boolean),
       })
       .from(reviews)
       .innerJoin(users, eq(users.id, reviews.userId))
       .innerJoin(projectReleases, eq(projectReleases.id, reviews.releaseId))
-      .where(and(eq(reviews.projectId, project.id), isNull(reviews.removedAt)))
+      .where(and(eq(reviews.projectId, project.id), reviewIsPublic))
       .orderBy(desc(reviews.helpfulUpvotes), desc(reviews.createdAt))
       .limit(200),
     getLineage(project.id),
@@ -451,6 +476,7 @@ export async function getProjectDetail(slug: string) {
   const reviewList: ReviewInfo[] = reviewRows.map(({ userId, ...r }) => ({
     ...r,
     isMaintainer: userId === project.maintainerUserId,
+    isOwn: !!viewerId && userId === viewerId,
   }));
 
   return { project, releases, reviews: reviewList, lineage, history };

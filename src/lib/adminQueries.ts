@@ -1,6 +1,7 @@
 import { and, desc, eq, exists, ilike, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 import {
+  aiReports,
   games,
   ipBans,
   moderationActions,
@@ -20,6 +21,7 @@ import { activeBanWhere } from "@/lib/services/mutations";
 import { cidrSchema } from "@/lib/validation/schemas";
 import type { z } from "zod";
 import type {
+  adminAiReportsQuerySchema,
   adminAuditQuerySchema,
   adminFlagsQuerySchema,
   adminGamesQuerySchema,
@@ -176,6 +178,46 @@ export async function listAdminReports(query: z.output<typeof adminReportsQueryS
   return paged(rows);
 }
 export type AdminReportRow = Awaited<ReturnType<typeof listAdminReports>>["rows"][number];
+
+// ============================================================================
+// AI-ASSISTED REPORTS
+// ============================================================================
+export async function listAdminAiReports(query: z.output<typeof adminAiReportsQuerySchema>) {
+  const reporter = alias(users, "reporter");
+  const resolver = alias(users, "resolver");
+  const where: SQL[] = [];
+  if (query.status !== "all") where.push(eq(aiReports.status, query.status));
+  if (query.q) {
+    const p = like(query.q);
+    where.push(or(ilike(projects.name, p), ilike(projects.slug, p), ilike(reporter.username, p), ilike(aiReports.note, p))!);
+  }
+
+  const rows = await db()
+    .select({
+      id: aiReports.id,
+      status: aiReports.status,
+      note: aiReports.note,
+      createdAt: aiReports.createdAt,
+      resolvedAt: aiReports.resolvedAt,
+      reporterId: aiReports.reporterId,
+      reporterUsername: reporter.username,
+      reporterTier: reporter.tier,
+      resolverUsername: resolver.username,
+      projectSlug: projects.slug,
+      projectName: projects.name,
+      maintainerUserId: projects.maintainerUserId,
+    })
+    .from(aiReports)
+    .innerJoin(projects, eq(projects.id, aiReports.projectId))
+    .innerJoin(reporter, eq(reporter.id, aiReports.reporterId))
+    .leftJoin(resolver, eq(resolver.id, aiReports.resolvedBy))
+    .where(where.length ? and(...where) : undefined)
+    .orderBy(query.status === "pending" ? aiReports.createdAt : desc(aiReports.createdAt))
+    .limit(ADMIN_PAGE_SIZE + 1)
+    .offset(offset(query.page));
+  return paged(rows);
+}
+export type AdminAiReportRow = Awaited<ReturnType<typeof listAdminAiReports>>["rows"][number];
 
 // ============================================================================
 // FLAGS

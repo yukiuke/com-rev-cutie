@@ -1,5 +1,6 @@
 import { and, count, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import {
+  aiReports,
   ipBans,
   moderationActions,
   moderationFlags,
@@ -23,6 +24,7 @@ import type {
   BanUserInput,
   FlagInput,
   IpBanInput,
+  ModerateAiReportInput,
   ModerateSecurityReportInput,
   RemoveReviewInput,
   ResolveFlagInput,
@@ -560,4 +562,59 @@ export async function moderateSecurityReport(
 
   await recalc(hooks, [report.projectId]);
   return row;
+}
+
+export async function moderateAiReport(db: Database, actor: Actor, input: ModerateAiReportInput) {
+  requirePermission(actor, "ai.moderate");
+
+  const [report] = await db
+    .select({
+      status: aiReports.status,
+      reporterId: aiReports.reporterId,
+      projectId: aiReports.projectId,
+      maintainerUserId: projects.maintainerUserId,
+      aiAssistedTag: projects.aiAssistedTag,
+      aiAssistedSource: projects.aiAssistedSource,
+    })
+    .from(aiReports)
+    .innerJoin(projects, eq(projects.id, aiReports.projectId))
+    .where(eq(aiReports.id, input.reportId))
+    .limit(1);
+  if (!report) throw new MutationError(404, "Report not found.");
+  if (report.maintainerUserId === actor.id) {
+    throw new MutationError(403, "Maintainers cannot moderate reports against their own project.");
+  }
+  if (report.reporterId === actor.id) throw new MutationError(403, "You cannot moderate your own report.");
+  if (report.status !== "pending") {
+    throw new MutationError(409, `A ${report.status} report can't be marked ${input.status}.`);
+  }
+
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .update(aiReports)
+      .set({
+        status: input.status,
+        resolvedBy: actor.id,
+        resolvedAt: new Date(),
+      })
+      .where(and(eq(aiReports.id, input.reportId), eq(aiReports.status, "pending")))
+      .returning();
+    if (!row) throw new MutationError(409, "Another moderator updated this report first. Reload and try again.");
+
+    if (input.status === "confirmed" && !report.aiAssistedTag) {
+      await tx
+        .update(projects)
+        .set({ aiAssistedTag: true, aiAssistedSource: "staff_confirmed" })
+        .where(and(eq(projects.id, report.projectId), eq(projects.aiAssistedTag, false)));
+    }
+
+    await audit(tx, actor, {
+      action: `ai_report.${input.status}`,
+      targetType: "ai_report",
+      targetId: row.id,
+      note: input.note,
+      metadata: { projectId: row.projectId, from: report.status, to: input.status },
+    });
+    return row;
+  });
 }

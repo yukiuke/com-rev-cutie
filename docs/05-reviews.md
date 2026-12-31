@@ -25,10 +25,14 @@ Plus up to three **tags** from a fixed list (60 FPS, Zero Input Lag, Rollback, W
 | --- | --- |
 | Must be signed in | Write gate (401) |
 | Minimum tier | `minReviewTier` site setting, default Unverified (403) |
-| One review per release per user | Unique `(release_id, user_id)`; second attempt returns 409 "You have already reviewed this release." Reviews can't be edited or deleted by their author. |
+| One review per release per user | Unique `(release_id, user_id)`; second attempt returns 409 "You have already reviewed this release." The author may edit the review in place. The release stays fixed. |
+| Edit | Author only. Same fields as submission except `releaseId`. Staff-removed and withdrawn reviews return 409. Rate limit reuses `submitReview` (10/hour). An edit enqueues recalculation. |
+| Withdraw | Author only. Sets `withdrawn_at`, hides the review from the wall and from scoring, and keeps the unique slot occupied so the author cannot post another review on that release. Distinct from staff `removed_at`. Rate limit: 10/hour. |
 | Maintainer's own project | Allowed, but weight is 0 and it's displayed as a "Maintainer note" |
 | Rate limit | 10 reviews per hour per user |
 | Removed reviews | Staff can remove a review; it disappears from the page and from scoring, and still blocks a re-post on the same release |
+| Withdrawn reviews | Hidden from the wall, pulse counts, scoring, and helpful votes. Public reads require `removed_at IS NULL AND withdrawn_at IS NULL`. |
+| Helpful votes | Any signed-in user may mark someone else's visible review helpful, once, and may remove that vote. Authors cannot vote on their own review. Removed and withdrawn reviews cannot be voted on. Rate limit: 60 vote changes per hour. |
 
 ## User flow: writing a review
 
@@ -94,8 +98,9 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 │ Setup notes in mint text…                    │ │ [WIN · x86_64] [v1.4] [60 FPS] [ROLLBACK]               │
 │ ┌ Latest release v1.4 · SHA-256 ───────────┐ │ │ Review text…                                            │
 │ │ a1b2c3…                                  │ │ │ ┌Perf 4.5┐┌Orig 4.0┐┌Comp 4.5┐┌Setup 4.0┐               │
-│ └──────────────────────────────────────────┘ │ │ 3 found helpful                     1 week ago          │
+│ └──────────────────────────────────────────┘ │ │ [Helpful · 3]                       1 week ago          │
 │ Maintainer ratings carry zero weight.        │ └─────────────────────────────────────────────────────────┘
+│ [Helpful]                                    │
 └──────────────────────────────────────────────┘
 ┌─ Community review (1 column) ┐
 │ @carol                4.0  ⓘ │
@@ -103,7 +108,7 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 │ [STEAMOS · x86_64] [v1.3]    │
 │ Review text, clamped to 4    │
 │ lines…                       │
-│ 3 weeks ago                  │
+│ [Helpful]           3 weeks ago │
 └──────────────────────────────┘
 ```
 
@@ -112,6 +117,8 @@ A fourth tag can't be selected until one is deselected. The status line uses `ro
 - Tag pills are mint on dark maintainer tiles and lavender on light tiles, following the palette rule that mint is never text on a light surface.
 - "No reviews match these filters yet." shows when filters exclude everything.
 - The page loads up to 200 visible reviews, sorted by helpful votes, then newest.
+- Each tile shows **Helpful** or **Helpful · N**. Signed-in viewers who did not write the review get a toggle button; signed-out viewers and the author see the count only. A vote writes a `review_helpful_votes` row, sets `helpful_upvotes` to that count, and enqueues recalculation. Maintainer notes may receive votes; their weight stays 0.
+- The author's tile shows **Edit** and **Withdraw**. Edit opens the review form prefilled, without a version picker. Withdraw asks for confirmation, then hides the review. The form copy says a withdrawn review cannot be replaced on that release.
 - The wall's heading counts every visible review, including maintainer notes, so it can be higher than the "weighted reviews" count in the hero.
 
 ## Technical flow: submitting a review
@@ -152,7 +159,6 @@ The same operation is available as JSON at `POST /api/reviews` with body `{"kind
 
 `base_weight` is saved with the review, but the worker doesn't use it. Each recalculation recomputes every review's weight from the reviewer's **current** tier and account age, so a reviewer who later links GitHub immediately carries more weight on all their past reviews. See [06 · Scoring engine](06-scoring-engine.md).
 
-## Known gaps
+## User flow: editing or withdrawing
 
-- **Helpful votes have no UI.** `helpful_upvotes` adds up to +0.25 to a reviewer's weight and sorts the wall, and developer tiles show "N found helpful", but nothing on the site lets users vote. Only the seed script sets the column.
-- **No editing.** Authors can't edit or withdraw a review. Because of the one-per-release rule, the only way to update an opinion is to review a newer release.
+The author can change scores, tags, hardware notes, and body on an existing review. The version stays the one they originally reviewed. Withdrawing hides the review; they cannot submit a replacement on that same release.
