@@ -11,7 +11,7 @@ Pieces:
 - **Linked accounts** at `/settings/accounts`, to connect more providers to one account or disconnect them.
 - **Maintainer verification**, which proves repo ownership through a linked GitHub or GitLab login.
 
-Provider setup and environment variables are in the root [README](../README.md#authentication-providers).
+Provider setup and environment variables are in the [developer README](dev/README.md#authentication-providers).
 
 ## Trust tiers
 

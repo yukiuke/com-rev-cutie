@@ -47,7 +47,7 @@ flowchart TD
   Telemetry -->|enqueue if changed| Redis
 ```
 
-In production (`docker-compose.prod.yml`) only `web` joins the public Dokploy network. Postgres, Redis and the worker sit on `internal_net`. Development runs the same services, with Node inside a Toolbx container; see the root [README](../README.md).
+In production (`docker-compose.prod.yml`) only `web` joins the public Dokploy network. Postgres, Redis and the worker sit on `internal_net`. Development runs the same services, with Node inside a Toolbx container; see the [developer README](dev/README.md).
 
 ## Code layout
 

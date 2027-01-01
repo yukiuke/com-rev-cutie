@@ -150,7 +150,7 @@ flowchart LR
 
 ## Moderation
 
-Staff are users whose `users.role` is `moderator` or `admin` (see the README's sign-in section for bootstrapping the first admin). Both get an **Admin** link in the header. Security reports are handled at `/admin/reports`, which shows every report in every status with filters; the old `/moderation` URL redirects there. Anyone else gets a 404 on `/admin`.
+Staff are users whose `users.role` is `moderator` or `admin` (see [Creating the first admin](docs/dev/README.md#creating-the-first-admin) for bootstrapping the first admin). Both get an **Admin** link in the header. Security reports are handled at `/admin/reports`, which shows every report in every status with filters; the old `/moderation` URL redirects there. Anyone else gets a 404 on `/admin`.
 
 ```mermaid
 stateDiagram-v2

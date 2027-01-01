@@ -7,9 +7,9 @@ This folder documents every feature of Community Review Cutie: what it does for 
 3. **UI**: layout, states, and the controls that only some users see.
 4. **Technical flow**: the requests, services, queues and tables involved, as a top-to-bottom diagram.
 
-Operational topics already have their own guides at the repo root, and these pages link to them rather than repeating them:
+Operational topics already have their own guides, and these pages link to them rather than repeating them:
 
-- [README.md](../README.md): setup, configuration, providers, deployment.
+- [docs/dev/README.md](dev/README.md): setup, configuration, providers, deployment.
 - [SECURITY-README.md](../SECURITY-README.md): the Security Trust Index formula, triggers and known gaps.
 - [ADMIN-README.md](../ADMIN-README.md): the staff guide to the admin panel.
 

@@ -2,7 +2,7 @@
 
 This guide is for new **Moderators** and **Admins**. It covers how to get around the admin panel, what each page is for, what the panel records about you, and what it shows you about other people.
 
-For how security reports feed the trust score, see [SECURITY-README.md](SECURITY-README.md). For creating the very first admin on a new deploy, see [Creating the first admin](README.md#creating-the-first-admin) in the README.
+For how security reports feed the trust score, see [SECURITY-README.md](SECURITY-README.md). For creating the very first admin on a new deploy, see [Creating the first admin](docs/dev/README.md#creating-the-first-admin) in the developer README.
 
 ## Getting in
 
